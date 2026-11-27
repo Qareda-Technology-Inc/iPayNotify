@@ -50,6 +50,8 @@ const hotspotVoucherSchema = new mongoose.Schema(
     customerPhone: { type: String, trim: true, default: '' },
     /** Named users only: last time an admin renewed it. */
     renewedAt: { type: Date, default: null },
+    /** Named users only: brought in from a user that already existed on the router. */
+    importedAt: { type: Date, default: null },
   },
   { timestamps: true }
 );

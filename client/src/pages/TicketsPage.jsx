@@ -5,7 +5,12 @@ import { routerDisplayName } from '../utils/routerDisplayName.js';
 import { downloadVouchersPdf, sheetOptions } from '../utils/exportVouchersPdf.js';
 import { VOUCHER_DESIGNS } from '../portal/designs.js';
 import { RouterTicketSyncModal } from '../components/RouterTicketSyncModal.jsx';
-import { AddHotspotUserPanel, RenewHotspotUserModal } from '../components/HotspotUserPanels.jsx';
+import {
+  AddHotspotUserPanel,
+  EditHotspotUserModal,
+  ImportRouterUsersModal,
+  RenewHotspotUserModal,
+} from '../components/HotspotUserPanels.jsx';
 
 const PAGE_SIZE = 50;
 
@@ -94,6 +99,8 @@ export function TicketsPage() {
   const [showGenerate, setShowGenerate] = useState(false);
   const [showAddUser, setShowAddUser] = useState(false);
   const [renewUser, setRenewUser] = useState(null);
+  const [editUser, setEditUser] = useState(null);
+  const [showImport, setShowImport] = useState(false);
   const [showRouterSync, setShowRouterSync] = useState(false);
 
   const [status, setStatus] = useState('unused');
@@ -228,7 +235,8 @@ export function TicketsPage() {
 
   async function deleteIds(ids) {
     if (!ids.length) return;
-    if (!window.confirm(`Delete ${ids.length} ticket${ids.length === 1 ? '' : 's'}? They are removed from the router too.`)) {
+    const noun = isUsers ? 'user' : 'ticket';
+    if (!window.confirm(`Delete ${ids.length} ${noun}${ids.length === 1 ? '' : 's'}? They are removed from the router too.`)) {
       return;
     }
     setBusy('delete');
@@ -241,7 +249,7 @@ export function TicketsPage() {
       });
       setSelected(new Set());
       setInfo(
-        `Deleted ${r.deleted} ticket${r.deleted === 1 ? '' : 's'}.` +
+        `Deleted ${r.deleted} ${noun}${r.deleted === 1 ? '' : 's'}.` +
           (r.routerErrors?.length ? ` ${r.routerErrors.length} could not be removed from the router.` : '')
       );
       await refreshAll();
@@ -402,6 +410,14 @@ export function TicketsPage() {
           </button>
           <button
             type="button"
+            onClick={() => setShowImport(true)}
+            title="Bring in hotspot users that already exist on a router"
+            className="rounded-lg border border-slate-600 px-4 py-2.5 text-sm text-slate-200 hover:bg-slate-800"
+          >
+            Import users
+          </button>
+          <button
+            type="button"
             onClick={() => {
               setShowGenerate((v) => !v);
               setShowAddUser(false);
@@ -445,6 +461,42 @@ export function TicketsPage() {
           }}
         />
       )}
+
+      <EditHotspotUserModal
+        user={editUser}
+        onClose={() => setEditUser(null)}
+        onSaved={async (out) => {
+          setEditUser(null);
+          setError(
+            out.pushedToRouter
+              ? ''
+              : `Saved, but the router was not updated${out.routerError ? ` (${out.routerError})` : ''}.`
+          );
+          setInfo(`Saved ${out.user.code}.`);
+          await refreshAll();
+        }}
+      />
+
+      <ImportRouterUsersModal
+        open={showImport}
+        routers={routers}
+        packages={packages}
+        onClose={() => setShowImport(false)}
+        onImported={async (out) => {
+          const n = out.imported.length;
+          setInfo(n ? `Imported ${n} user${n === 1 ? '' : 's'}: ${out.imported.map((u) => u.name).join(', ')}.` : '');
+          setError(
+            out.skipped.length
+              ? `Not imported: ${out.skipped.map((u) => `${u.name} (${u.reason})`).join(', ')}.`
+              : ''
+          );
+          if (n) {
+            setView('users');
+            setStatus('');
+          }
+          await refreshAll();
+        }}
+      />
 
       <RenewHotspotUserModal
         user={renewUser}
@@ -701,7 +753,7 @@ export function TicketsPage() {
                       {listLoading
                         ? 'Loading…'
                         : isUsers
-                          ? 'No users here. Use “Add user” to add one, e.g. richmond.'
+                          ? 'No users here. Use “Add user” to add one, e.g. richmond, or “Import users” to bring in users already on a router.'
                           : status === 'unused'
                             ? 'No unused tickets. Use “Generate tickets” to create a batch.'
                             : 'No tickets match these filters.'}
@@ -777,6 +829,13 @@ export function TicketsPage() {
                                 className="mr-3 text-xs font-semibold text-emerald-300 hover:text-emerald-200"
                               >
                                 Renew
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setEditUser(v)}
+                                className="mr-3 text-xs text-slate-300 hover:text-white"
+                              >
+                                Edit
                               </button>
                               <button
                                 type="button"

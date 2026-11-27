@@ -4,6 +4,9 @@ const hsMocks = vi.hoisted(() => ({
   addHotspotUser: vi.fn(async () => ({ '.id': '*9' })),
   upsertHotspotUserProfile: vi.fn(async () => {}),
   disconnectHotspotUser: vi.fn(async () => {}),
+  updateHotspotUser: vi.fn(async () => true),
+  resetHotspotUserCounters: vi.fn(async () => {}),
+  printHotspotUsers: vi.fn(async () => []),
   sendArkeselSms: vi.fn(async () => ({ ok: true })),
 }));
 
@@ -14,13 +17,18 @@ vi.mock('../src/mikrotik/hotspotCommands.js', async (o) => ({
   addHotspotUser: hsMocks.addHotspotUser,
   upsertHotspotUserProfile: hsMocks.upsertHotspotUserProfile,
   disconnectHotspotUser: hsMocks.disconnectHotspotUser,
+  updateHotspotUser: hsMocks.updateHotspotUser,
+  resetHotspotUserCounters: hsMocks.resetHotspotUserCounters,
+  printHotspotUsers: hsMocks.printHotspotUsers,
 }));
 vi.mock('../src/services/hotspotExpirySchedulerService.js', () => ({ syncHotspotExpiryScheduler: vi.fn(async () => ({})) }));
 vi.mock('../src/integrations/arkesel.js', async (o) => ({ ...(await o()), sendArkeselSms: hsMocks.sendArkeselSms }));
 vi.mock('../src/integrations/mail.js', async (o) => ({ ...(await o()), sendSmtpMail: vi.fn(async () => ({ ok: true })) }));
 
 const { HotspotVoucher, Transaction } = await import('../src/models/index.js');
-const { createHotspotUser, renewHotspotUser } = await import('../src/services/hotspotUserService.js');
+const { createHotspotUser, importRouterUsers, listRouterUsersToImport, renewHotspotUser, updateHotspotUser } = await import(
+  '../src/services/hotspotUserService.js'
+);
 const { buildTicketFilter, listTicketBatches } = await import('../src/services/hotspotService.js');
 const { activatedTicketSales } = await import('../src/services/ticketSalesReportService.js');
 const { plansForRouter } = await import('../src/services/ticketOpsService.js');
@@ -119,5 +127,102 @@ describe('named hotspot users', () => {
     const html = renderLoginPage({});
     expect(html).toContain('Access code or user name');
     expect(html).toMatch(/<details class="pw">[\s\S]*type="password" name="password" value=""/);
+  });
+
+  it('edit changes the name, password and contact in place on the router', async () => {
+    const { user } = await add({ password: 'pass123' });
+    await HotspotVoucher.updateOne({ _id: user._id }, { $set: { usedAt: new Date(), bytesIn: 500 } });
+    const out = await updateHotspotUser(user._id, {
+      organizationId: org._id,
+      username: 'richmond.a',
+      generatePassword: true,
+      customerName: 'Richmond Asante',
+      customerPhone: '0241234567',
+    });
+    expect(out.routerError).toBeUndefined();
+    const v = await HotspotVoucher.findById(user._id).lean();
+    expect(v).toMatchObject({ code: 'richmond.a', customerName: 'Richmond Asante', bytesIn: 500 });
+    expect(v.password).toMatch(/^\d{6}$/);
+    expect(v.usedAt).toBeTruthy();
+    expect(hsMocks.updateHotspotUser).toHaveBeenCalledWith(expect.anything(), 'richmond', {
+      name: 'richmond.a',
+      password: v.password,
+    });
+    /* No sale for an edit. */
+    expect(await Transaction.countDocuments({ kind: 'hotspot_user' })).toBe(1);
+
+    await updateHotspotUser(user._id, { organizationId: org._id, password: '' });
+    expect((await HotspotVoucher.findById(user._id).lean()).password).toBe('');
+  });
+
+  it('edit refuses a name already used and says when the user is not on the router', async () => {
+    const { user } = await add();
+    await add({ username: 'kofi' });
+    await expect(updateHotspotUser(user._id, { organizationId: org._id, username: 'KOFI' })).rejects.toMatchObject({ status: 409 });
+    hsMocks.updateHotspotUser.mockResolvedValueOnce(false);
+    const out = await updateHotspotUser(user._id, { organizationId: org._id, password: 'new1' });
+    expect(out.routerError).toMatch(/Sync/);
+    hsMocks.updateHotspotUser.mockRejectedValueOnce(new Error('ECONNREFUSED'));
+    await expect(updateHotspotUser(user._id, { organizationId: org._id, username: 'richmond2' })).rejects.toMatchObject({ status: 502 });
+    expect((await HotspotVoucher.findById(user._id).lean()).code).toBe('richmond');
+    hsMocks.updateHotspotUser.mockRejectedValueOnce(new Error('ECONNREFUSED'));
+    const offline = await updateHotspotUser(user._id, { organizationId: org._id, password: 'new2' });
+    expect(offline.routerError).toMatch(/ECONNREFUSED/);
+    expect((await HotspotVoucher.findById(user._id).lean()).password).toBe('new2');
+    const other = await createOrg();
+    await expect(updateHotspotUser(user._id, { organizationId: other._id, password: 'x' })).rejects.toMatchObject({ status: 404 });
+  });
+
+  it('lists router users QareFi does not have and imports them without a sale', async () => {
+    await add();
+    hsMocks.printHotspotUsers.mockResolvedValue([
+      { '.id': '*1', name: 'richmond', password: '', profile: '1-Day' },
+      { '.id': '*2', name: 'yaw', password: 'y123', profile: '1-Week', server: 'hotspot1', uptime: '40d2h', 'bytes-in': '900' },
+      { '.id': '*3', name: 'ama', password: '', profile: 'old', server: 'all' },
+      { '.id': '*4', name: 'bad name', password: '', profile: 'default' },
+    ]);
+    const list = await listRouterUsersToImport({ routerId: router._id, organizationId: org._id });
+    expect(list.totalOnRouter).toBe(4);
+    expect(list.users.map((u) => u.name)).toEqual(['ama', 'bad name', 'yaw']);
+    const yaw = list.users.find((u) => u.name === 'yaw');
+    expect(yaw).toMatchObject({ password: 'y123', server: 'hotspot1', importable: true, suggestedPackageId: String(week._id) });
+    expect(yaw.uptimeSeconds).toBe(40 * 86400 + 7200);
+    expect(list.users.find((u) => u.name === 'bad name').importable).toBe(false);
+
+    const out = await importRouterUsers({
+      routerId: router._id,
+      organizationId: org._id,
+      users: [
+        { name: 'yaw', packageId: String(week._id) },
+        { name: 'ama', packageId: String(day._id) },
+        { name: 'richmond', packageId: String(day._id) },
+        { name: 'gone', packageId: String(day._id) },
+      ],
+    });
+    expect(out.imported.map((u) => u.name).sort()).toEqual(['ama', 'yaw']);
+    expect(out.skipped).toEqual(
+      expect.arrayContaining([
+        { name: 'richmond', reason: 'Already in QareFi' },
+        { name: 'gone', reason: 'No longer on the router' },
+      ])
+    );
+    const v = await HotspotVoucher.findOne({ code: 'yaw' }).lean();
+    expect(v).toMatchObject({ source: 'user', codeType: 'user_pass', password: 'y123', hotspotServer: 'hotspot1' });
+    expect(v.usedAt ?? null).toBeNull();
+    expect(v.importedAt).toBeTruthy();
+    expect((await HotspotVoucher.findOne({ code: 'ama' }).lean()).hotspotServer).toBe('');
+    /* Counters reset so 40 days of past use do not end the new plan; nothing pushed; no sale. */
+    expect(hsMocks.resetHotspotUserCounters.mock.calls.map((c) => c[1]).sort()).toEqual(['ama', 'yaw']);
+    expect(hsMocks.addHotspotUser).toHaveBeenCalledTimes(1);
+    expect(await Transaction.countDocuments({ kind: 'hotspot_user' })).toBe(1);
+  });
+
+  it('skips a user the router will not reset, so it is not cut off at once', async () => {
+    hsMocks.printHotspotUsers.mockResolvedValue([{ name: 'yaw', password: '', uptime: '40d' }]);
+    hsMocks.resetHotspotUserCounters.mockRejectedValueOnce(new Error('no such command'));
+    const out = await importRouterUsers({ routerId: router._id, organizationId: org._id, users: [{ name: 'yaw', packageId: String(day._id) }] });
+    expect(out.imported).toHaveLength(0);
+    expect(out.skipped[0].reason).toMatch(/Router refused/);
+    expect(await HotspotVoucher.countDocuments({ code: 'yaw' })).toBe(0);
   });
 });

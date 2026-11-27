@@ -17,7 +17,13 @@ import {
   syncVoucherToRouter,
 } from '../services/hotspotService.js';
 import { syncHotspotExpiryScheduler } from '../services/hotspotExpirySchedulerService.js';
-import { createHotspotUser, renewHotspotUser } from '../services/hotspotUserService.js';
+import {
+  createHotspotUser,
+  importRouterUsers,
+  listRouterUsersToImport,
+  renewHotspotUser,
+  updateHotspotUser,
+} from '../services/hotspotUserService.js';
 import { pushCaptivePortalToRouter } from '../services/captivePortalPushService.js';
 import { asyncHandler } from '../middleware/asyncHandler.js';
 import { archiveLinkedUsage } from '../services/ticketLedgerService.js';
@@ -273,6 +279,47 @@ hotspotRouter.post(
       adminEmail: req.admin?.email,
     });
     res.json(hotspotUserJson(out));
+  })
+);
+
+/** Body: { username?, password?, generatePassword?, hotspotServer?, customerName?, customerPhone? } — fields left out stay. */
+hotspotRouter.patch(
+  '/users/:id',
+  asyncHandler(async (req, res) => {
+    const b = req.body || {};
+    const out = await updateHotspotUser(req.params.id, {
+      organizationId: req.organizationId,
+      username: b.username,
+      password: b.password,
+      generatePassword: b.generatePassword === true,
+      hotspotServer: b.hotspotServer,
+      customerName: b.customerName,
+      customerPhone: b.customerPhone,
+    });
+    res.json(hotspotUserJson(out));
+  })
+);
+
+/** Hotspot users already on the router that QareFi does not have yet. */
+hotspotRouter.get(
+  '/routers/:id/router-users',
+  asyncHandler(async (req, res) => {
+    res.json(await listRouterUsersToImport({ routerId: req.params.id, organizationId: req.organizationId }));
+  })
+);
+
+/** Body: { users: [{ name, packageId }] } — nothing is changed on the router and no sale is recorded. */
+hotspotRouter.post(
+  '/routers/:id/import-users',
+  requireRoles('super_admin', 'org_admin', 'org_staff'),
+  asyncHandler(async (req, res) => {
+    res.json(
+      await importRouterUsers({
+        routerId: req.params.id,
+        organizationId: req.organizationId,
+        users: req.body?.users,
+      })
+    );
   })
 );
 

@@ -9,6 +9,7 @@ import {
   generateVouchers,
   hotspotProfileNameForPackage,
   isHotspotUserName,
+  parseRosDurationSeconds,
   pausedSecondsFromPackage,
   pushSavedVouchersToRouter,
 } from './hotspotService.js';
@@ -104,6 +105,17 @@ async function recordSale(voucher, pkg, { action, amountCents, adminEmail, passw
   return tx;
 }
 
+/** Names are matched without case on the login page's search, so keep them unique that way too. */
+async function nameTaken(routerId, name, exceptId) {
+  return HotspotVoucher.findOne({
+    routerId,
+    code: { $regex: `^${String(name).replace(/[.]/g, '\\.')}$`, $options: 'i' },
+    ...(exceptId ? { _id: { $ne: exceptId } } : {}),
+  })
+    .select('source')
+    .lean();
+}
+
 export async function createHotspotUser({
   organizationId,
   routerId,
@@ -128,13 +140,7 @@ export async function createHotspotUser({
   const pkg = await loadHotspotPlan(packageId, organizationId);
   const router = await resolveRouter(routerId, { organizationId });
 
-  /* Names are matched without case on the login page's search, so keep them unique that way too. */
-  const taken = await HotspotVoucher.findOne({
-    routerId: router._id,
-    code: { $regex: `^${name.replace(/[.]/g, '\\.')}$`, $options: 'i' },
-  })
-    .select('source')
-    .lean();
+  const taken = await nameTaken(router._id, name);
   if (taken) {
     throw badRequest(
       taken.source === 'user'
@@ -204,4 +210,206 @@ export async function renewHotspotUser(id, { organizationId, packageId, amountCe
   const price = amount ?? (await planPriceAtSite(pkg, voucher.routerId));
   const tx = await recordSale(voucher, pkg, { action: 'renew', amountCents: price, adminEmail });
   return { user: voucher, routerError, sale: { id: String(tx._id), amountCents: price } };
+}
+
+/**
+ * Edit a named user's login details and contact. The plan is changed with Renew, not here.
+ * The router user is changed in place, so time and data already used are kept.
+ * Body fields left out are not changed. `password: ''` removes the password.
+ */
+export async function updateHotspotUser(
+  id,
+  { organizationId, username, password, generatePassword = false, hotspotServer, customerName, customerPhone } = {}
+) {
+  const voucher = await HotspotVoucher.findOne({ _id: id, organizationId, source: 'user' });
+  if (!voucher) throw badRequest('Hotspot user not found.', 404);
+  const oldName = voucher.code;
+  const router = {};
+
+  if (username != null && String(username).trim() !== oldName) {
+    const name = String(username).trim();
+    if (!isHotspotUserName(name)) {
+      throw badRequest(
+        'User name must be 3–32 letters or numbers (dot, dash and underscore allowed), with no spaces.'
+      );
+    }
+    const taken = await nameTaken(voucher.routerId, name, voucher._id);
+    if (taken) {
+      throw badRequest(
+        taken.source === 'user'
+          ? `There is already a user called ${name} on this site.`
+          : `${name} is already a ticket code on this site. Choose another name.`,
+        409
+      );
+    }
+    voucher.code = name;
+    router.name = name;
+  }
+  if (generatePassword || password != null) {
+    const pass = cleanPassword(password, generatePassword);
+    if (pass !== (voucher.password || '')) {
+      voucher.password = pass;
+      router.password = pass;
+    }
+  }
+  if (hotspotServer != null && String(hotspotServer).trim() !== (voucher.hotspotServer || '')) {
+    voucher.hotspotServer = String(hotspotServer).trim();
+    router.server = voucher.hotspotServer;
+  }
+  if (customerName != null) voucher.customerName = String(customerName).trim().slice(0, 80);
+  if (customerPhone != null) {
+    const raw = String(customerPhone).trim();
+    if (raw && !normalizeGhanaMsisdn(raw)) throw badRequest('Phone number is not valid.');
+    voucher.customerPhone = raw;
+  }
+  let routerError;
+  let found;
+  if (Object.keys(router).length) {
+    try {
+      const r = await resolveRouter(voucher.routerId);
+      found = await withRouterMikrotik(r, (api) => hs.updateHotspotUser(api, oldName, router));
+    } catch (e) {
+      /* An old name left on the router could still log in, and Sync only knows the new name. */
+      if (router.name) {
+        throw badRequest(
+          `Could not reach the router to rename ${oldName}, so nothing was changed. Try again when it is online.`,
+          502
+        );
+      }
+      routerError = String(e?.message || e).slice(0, 300);
+    }
+    if (found === false) routerError = 'The user is not on the router yet. Use “Sync” to add it.';
+  }
+  await voucher.save();
+  return { user: voucher, routerError };
+}
+
+function rowName(r) {
+  return String(r?.name || r?.user || '').trim();
+}
+
+function rowServer(r) {
+  const s = String(r?.server || '').trim();
+  return s && s.toLowerCase() !== 'all' ? s : '';
+}
+
+/** Hotspot users on the router that QareFi does not know yet, so they can be brought in as named users. */
+export async function listRouterUsersToImport({ routerId, organizationId }) {
+  const router = await resolveRouter(routerId, { organizationId });
+  const rows = await withRouterMikrotik(router, (api) => hs.printHotspotUsers(api));
+  const known = new Set(
+    (await HotspotVoucher.find({ routerId: router._id }).select('code').lean()).map((v) => String(v.code).toLowerCase())
+  );
+  const plans = await PlanPackage.find({ organizationId, kind: 'hotspot' }).select('name activeProfile').lean();
+  const planByProfile = new Map(plans.map((p) => [hotspotProfileNameForPackage(p).toLowerCase(), String(p._id)]));
+
+  const users = [];
+  const seen = new Set();
+  for (const r of rows) {
+    const name = rowName(r);
+    const key = name.toLowerCase();
+    if (!name || known.has(key) || seen.has(key)) continue;
+    seen.add(key);
+    const profile = String(r.profile || '').trim();
+    users.push({
+      name,
+      password: String(r.password ?? ''),
+      profile,
+      server: rowServer(r),
+      comment: String(r.comment || '').trim().slice(0, 120),
+      disabled: r.disabled === 'true' || r.disabled === true,
+      uptimeSeconds: parseRosDurationSeconds(r.uptime),
+      bytesIn: Number(r['bytes-in']) || 0,
+      bytesOut: Number(r['bytes-out']) || 0,
+      suggestedPackageId: planByProfile.get(profile.toLowerCase()) || '',
+      importable: isHotspotUserName(name),
+      reason: isHotspotUserName(name) ? '' : 'Name must be 3–32 letters or numbers, with no spaces',
+    });
+  }
+  users.sort((a, b) => a.name.localeCompare(b.name));
+  return { routerId: String(router._id), totalOnRouter: rows.length, users };
+}
+
+export const MAX_IMPORT = 200;
+
+/**
+ * Bring router users in as named users. The router is read again so the password and server come from
+ * the router itself. No sale is recorded: they paid before. The only router change is resetting each
+ * user's used time and data, because QareFi counts the plan from those counters and years of past use
+ * would end the plan at once. From here they work like any named user: the plan starts at their next login.
+ */
+export async function importRouterUsers({ routerId, organizationId, users }) {
+  const want = (Array.isArray(users) ? users : [])
+    .map((u) => ({ name: String(u?.name || '').trim(), packageId: String(u?.packageId || '') }))
+    .filter((u) => u.name);
+  if (!want.length) throw badRequest('Choose at least one user to import.');
+  if (want.length > MAX_IMPORT) throw badRequest(`Import up to ${MAX_IMPORT} users at a time.`);
+
+  const router = await resolveRouter(routerId, { organizationId });
+  const plans = new Map();
+  const skipped = [];
+  const ready = [];
+  const seen = new Set();
+  for (const u of want) {
+    if (seen.has(u.name.toLowerCase())) continue;
+    seen.add(u.name.toLowerCase());
+    if (!isHotspotUserName(u.name)) {
+      skipped.push({ name: u.name, reason: 'Name has characters a user name cannot have' });
+      continue;
+    }
+    if (await nameTaken(router._id, u.name)) {
+      skipped.push({ name: u.name, reason: 'Already in QareFi' });
+      continue;
+    }
+    let pkg = plans.get(u.packageId);
+    if (!pkg) {
+      try {
+        pkg = await loadHotspotPlan(u.packageId, organizationId);
+      } catch {
+        skipped.push({ name: u.name, reason: 'Choose a hotspot plan' });
+        continue;
+      }
+      plans.set(u.packageId, pkg);
+    }
+    ready.push({ ...u, pkg });
+  }
+
+  const reset = [];
+  if (ready.length) {
+    await withRouterMikrotik(router, async (api) => {
+      const byName = new Map((await hs.printHotspotUsers(api)).map((r) => [rowName(r), r]));
+      for (const u of ready) {
+        const row = byName.get(u.name);
+        if (!row) {
+          skipped.push({ name: u.name, reason: 'No longer on the router' });
+          continue;
+        }
+        try {
+          await hs.resetHotspotUserCounters(api, u.name);
+          reset.push({ ...u, row });
+        } catch (e) {
+          skipped.push({ name: u.name, reason: `Router refused: ${String(e?.message || e).slice(0, 160)}` });
+        }
+      }
+    });
+  }
+
+  const imported = [];
+  for (const u of reset) {
+    const [voucher] = await generateVouchers({
+      count: 1,
+      codes: [u.name],
+      packageId: u.pkg._id,
+      routerId: router._id,
+      hotspotServer: rowServer(u.row),
+      organizationId,
+      source: 'user',
+      password: String(u.row.password ?? ''),
+      pushToRouter: false,
+    });
+    voucher.importedAt = new Date();
+    await voucher.save();
+    imported.push({ id: String(voucher._id), name: voucher.code, plan: u.pkg.name });
+  }
+  return { imported, skipped };
 }

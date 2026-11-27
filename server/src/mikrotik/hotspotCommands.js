@@ -640,3 +640,54 @@ export async function printHotspotUsers(api) {
 export async function printHotspotActive(api) {
   return normalizePrintRows(await api.write('/ip/hotspot/active/print'));
 }
+
+/**
+ * Change an existing hotspot user in place (name, password, server). Editing in place keeps the
+ * router's used-time and data counters, unlike remove + add. Returns false when the user is not on the router.
+ */
+export async function updateHotspotUser(api, currentName, { name, password, server } = {}) {
+  const fields = {};
+  if (name != null) fields.name = String(name);
+  if (password != null) fields.password = String(password);
+  if (server != null) fields.server = String(server).trim() || 'all';
+  if (!Object.keys(fields).length) return true;
+
+  if (typeof api?.execCli === 'function') {
+    const lit = rosFindLit(currentName);
+    const cnt = await api.execCli(`/ip hotspot user print count-only where name=${lit}`);
+    if ((parseInt(String(cnt).trim().split(/\s+/)[0] || '0', 10) || 0) < 1) return false;
+    const sets = Object.entries(fields)
+      .map(([k, v]) => `${k}=${cliEscapeValue(v)}`)
+      .join(' ');
+    assertCliOk(await api.execCli(`/ip hotspot user set [find where name=${lit}] ${sets}`), 'Hotspot user edit');
+  } else {
+    const row = await findHotspotUserByName(api, currentName);
+    if (!row?.['.id']) return false;
+    await api.write(['/ip/hotspot/user/set', `=.id=${row['.id']}`, ...rosPairs(fields)]);
+  }
+  if (fields.name && fields.name !== currentName) {
+    /* A phone's MAC cookie for the old name would keep failing to log in. */
+    if (typeof api?.execCli === 'function') {
+      await api.execCli(`/ip hotspot cookie remove [find where user=${rosFindLit(currentName)}]`).catch(() => {});
+    } else {
+      const cookies = normalizePrintRows(await api.write('/ip/hotspot/cookie/print').catch(() => []));
+      for (const row of cookies) {
+        if (String(row.user || '').trim() !== currentName || !row['.id']) continue;
+        await api.write(['/ip/hotspot/cookie/remove', `=.id=${row['.id']}`]).catch(() => {});
+      }
+    }
+  }
+  return true;
+}
+
+/** Zero a hotspot user's used time and data on the router (the user itself is kept). */
+export async function resetHotspotUserCounters(api, name) {
+  if (typeof api?.execCli === 'function') {
+    const out = await api.execCli(`/ip hotspot user reset-counters [find where name=${rosFindLit(name)}]`);
+    assertCliOk(out, 'Hotspot user reset-counters');
+    return;
+  }
+  const row = await findHotspotUserByName(api, name);
+  if (!row?.['.id']) throw new Error('User not found on the router');
+  await api.write(['/ip/hotspot/user/reset-counters', `=.id=${row['.id']}`]);
+}
