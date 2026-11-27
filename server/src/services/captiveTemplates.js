@@ -301,9 +301,22 @@ export function formatPlanPrice(priceCents, currency = 'GHS') {
   return `${currency || 'GHS'} ${text}`;
 }
 
+/** "500 MB", "1.5 GB", "2 GB" for a data cap; '' when there is none. */
+export function formatDataCap(bytes) {
+  const n = Number(bytes);
+  if (!Number.isFinite(n) || n <= 0) return '';
+  const GB = 1073741824;
+  const MB = 1048576;
+  const trim = (x) => String(Number(x.toFixed(1)));
+  if (n >= GB) return `${trim(n / GB)} GB`;
+  if (n >= MB) return `${trim(n / MB)} MB`;
+  return `${Math.max(1, Math.round(n / 1024))} KB`;
+}
+
 /**
- * Plan line under the name on the login page: duration, plus "Unlimited" when there is no
- * data cap ("1 day · Unlimited", "2 hrs online · Unlimited"). Speed, caps and devices stay off.
+ * Plan line under the name on the login page and the buy page: duration, then the data cap
+ * ("1 day · 2 GB") or "Unlimited" when there is none ("2 hrs online · Unlimited").
+ * Speed and devices stay off.
  */
 export function planDetail(p) {
   const paused = p.ticketDurationType === 'paused';
@@ -312,7 +325,7 @@ export function planDetail(p) {
     : formatSeconds(p.elapsedSeconds);
   const parts = [];
   if (time) parts.push(paused ? `${time} online` : time);
-  if (!(Number(p.dataLimitBytes) > 0)) parts.push('Unlimited');
+  parts.push(formatDataCap(p.dataLimitBytes) || 'Unlimited');
   return parts.join(' · ');
 }
 
