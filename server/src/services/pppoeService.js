@@ -14,6 +14,7 @@ import { resolveRouter } from './routerResolver.js';
 import { organizationIdForRouter } from '../db/defaultOrganizationId.js';
 import { notifyTransactionPaidSms } from './paymentSmsService.js';
 import { allocateUniqueRenewCode } from '../utils/renewCode.js';
+import { assertNoRecentRenewalForAdmin } from './renewalGuardService.js';
 
 function randomSecret(len = 12) {
   return crypto.randomBytes(len).toString('base64url').slice(0, len);
@@ -337,6 +338,7 @@ export async function adminRenewPppoeAccount(id, opts = {}) {
     packageId: pkgOverride,
     chargeBalance = false,
     adminEmail = '',
+    allowRepeat = false,
   } = opts;
   const accQ = { _id: id };
   if (
@@ -375,6 +377,8 @@ export async function adminRenewPppoeAccount(id, opts = {}) {
     e.status = 400;
     throw e;
   }
+
+  await assertNoRecentRenewalForAdmin(account, { allowRepeat });
 
   const price = Math.max(0, Number(pkg.priceCents) || 0);
   let chargedUser = null;

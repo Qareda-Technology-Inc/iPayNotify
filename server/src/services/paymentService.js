@@ -28,6 +28,7 @@ import { resolveOrgBilling } from './orgBillingService.js';
 import { settlePaidTransactionToWallet } from './orgWalletService.js';
 import { sitePlanQuery, sitePriceMap } from './portalContextService.js';
 import { applyOrgBillPayment } from './orgPlatformBillingService.js';
+import { assertNoRecentRenewalForPortal } from './renewalGuardService.js';
 
 function newClientReference() {
   return `QF-${crypto.randomBytes(12).toString('hex')}`;
@@ -210,6 +211,7 @@ export async function createPppoeRenewalCheckout({
   routerId,
   customerMsisdn,
   customerName,
+  payAgain = false,
 }) {
   const quote = await quotePppoeRenewal({ renewCode, phone, secretName, routerId });
   if (quote.needsPrice) {
@@ -227,6 +229,7 @@ export async function createPppoeRenewalCheckout({
     err.status = 404;
     throw err;
   }
+  await assertNoRecentRenewalForPortal(account, { payAgain });
   const pkg = await packageForAccount(account);
 
   const linkedUser =

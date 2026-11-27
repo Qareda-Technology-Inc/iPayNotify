@@ -41,6 +41,8 @@ export function RenewPage() {
   const [msisdn, setMsisdn] = useState('');
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
+  /** A payment for this line is going through or was just paid: { code, message }. */
+  const [repeatWarning, setRepeatWarning] = useState(null);
   const [step, setStep] = useState('lookup');
   const [draftCheckout, setDraftCheckout] = useState(null);
   const [hubtelSession, setHubtelSession] = useState(null);
@@ -146,6 +148,7 @@ export function RenewPage() {
           ...(lookupPayload || {}),
           customerMsisdn: phoneForPay,
           customerName: quote?.customerName || undefined,
+          ...(repeatWarning ? { payAgain: true } : {}),
         }),
       });
       if (data.mode === 'draft_hubtel') {
@@ -162,7 +165,11 @@ export function RenewPage() {
       }
       window.location.href = data.checkoutUrl;
     } catch (err) {
-      setError(err.message);
+      if (err.code === 'renewal_payment_pending' || err.code === 'renewal_recently_paid') {
+        setRepeatWarning({ code: err.code, message: err.message });
+      } else {
+        setError(err.message);
+      }
     } finally {
       setLoading(false);
     }
@@ -390,12 +397,26 @@ export function RenewPage() {
               {error}
             </p>
           )}
+          {repeatWarning && (
+            <p
+              role="alert"
+              className="rounded border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-sm text-amber-100"
+            >
+              {repeatWarning.message}
+            </p>
+          )}
           <button
             type="submit"
             disabled={loading}
             className="w-full rounded-lg bg-emerald-600 py-2.5 text-sm font-semibold text-white disabled:opacity-50"
           >
-            {loading ? 'Please wait…' : 'Proceed to checkout'}
+            {loading
+              ? 'Please wait…'
+              : repeatWarning?.code === 'renewal_recently_paid'
+                ? 'Pay for another period'
+                : repeatWarning
+                  ? 'Pay again anyway'
+                  : 'Proceed to checkout'}
           </button>
           <button
             type="button"
@@ -405,6 +426,7 @@ export function RenewPage() {
               setLookupPayload(null);
               setMsisdn('');
               setError('');
+              setRepeatWarning(null);
             }}
             className="w-full text-sm text-slate-500"
           >

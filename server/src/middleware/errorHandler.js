@@ -11,6 +11,8 @@ export function errorHandler(err, req, res, next) {
   if (friendly) {
     body.code = friendly.code;
     body.detail = friendly.detail;
+  } else if (err.publicCode) {
+    body.code = err.publicCode;
   }
   if (err.routers) body.routers = err.routers;
   res.status(status).json(body);

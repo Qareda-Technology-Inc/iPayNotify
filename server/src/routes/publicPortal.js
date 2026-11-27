@@ -257,6 +257,7 @@ publicPortalRouter.post(
       routerId,
       customerMsisdn: customerMsisdn ? String(customerMsisdn).replace(/\s/g, '') : undefined,
       customerName,
+      payAgain: req.body?.payAgain === true,
     });
     res.json(out);
   })

@@ -114,7 +114,10 @@ export async function publicFetch(path, options = {}) {
       (Array.isArray(data.errors) && data.errors.map((e) => e.message || e).join('; ')) ||
       (data._nonJson && snippet ? snippet : '') ||
       res.statusText;
-    throw new Error(msg || `Request failed (${res.status})`);
+    const err = new Error(msg || `Request failed (${res.status})`);
+    err.status = res.status;
+    if (data.code) err.code = data.code;
+    throw err;
   }
   return data;
 }

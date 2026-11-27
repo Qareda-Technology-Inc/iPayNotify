@@ -136,6 +136,8 @@ export function PppoePanel() {
   const [renewPackageId, setRenewPackageId] = useState('');
   const [renewChargeBalance, setRenewChargeBalance] = useState(false);
   const [renewBusy, setRenewBusy] = useState(false);
+  /** Set when the line was renewed recently; the next submit sends allowRepeat. */
+  const [renewRepeatWarning, setRenewRepeatWarning] = useState('');
   const [editPaidUntil, setEditPaidUntil] = useState('');
   const [editDisabled, setEditDisabled] = useState(false);
   const [editPackageId, setEditPackageId] = useState('');
@@ -373,6 +375,7 @@ export function PppoePanel() {
       a.packageId?._id ? String(a.packageId._id) : a.packageId ? String(a.packageId) : ''
     );
     setRenewChargeBalance(false);
+    setRenewRepeatWarning('');
   }
 
   async function submitRenew(e) {
@@ -384,6 +387,7 @@ export function PppoePanel() {
       const body = {
         chargeBalance: renewChargeBalance,
         ...(renewPackageId ? { packageId: renewPackageId } : {}),
+        ...(renewRepeatWarning ? { allowRepeat: true } : {}),
       };
       const result = await apiFetch(`/api/pppoe/${renewAccount._id}/renew`, {
         method: 'POST',
@@ -397,7 +401,11 @@ export function PppoePanel() {
       await loadAll();
       if (routerId) await loadRouterLiveData(routerId);
     } catch (err) {
-      setError(err.message || 'Renew failed');
+      if (err.code === 'recent_renewal') {
+        setRenewRepeatWarning(err.message);
+      } else {
+        setError(err.message || 'Renew failed');
+      }
     } finally {
       setRenewBusy(false);
     }
@@ -949,6 +957,14 @@ export function PppoePanel() {
                 If unchecked, renewal is recorded as paid by admin (cash / Hubtel outside the app). A receipt row is
                 still created with amount 0.
               </p>
+              {renewRepeatWarning && (
+                <p
+                  role="alert"
+                  className="rounded-lg border border-amber-500/40 bg-amber-950/40 px-3 py-2 text-sm text-amber-100"
+                >
+                  {renewRepeatWarning}
+                </p>
+              )}
               <div className="flex justify-end gap-2 pt-2">
                 <button
                   type="button"
@@ -962,7 +978,7 @@ export function PppoePanel() {
                   disabled={renewBusy || !renewPackageId}
                   className="rounded-lg bg-emerald-600 px-4 py-2 text-sm font-medium text-white hover:bg-emerald-500 disabled:opacity-50"
                 >
-                  {renewBusy ? 'Renewing…' : 'Apply renewal'}
+                  {renewBusy ? 'Renewing…' : renewRepeatWarning ? 'Renew again anyway' : 'Apply renewal'}
                 </button>
               </div>
             </form>

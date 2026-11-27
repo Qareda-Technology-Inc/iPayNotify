@@ -148,6 +148,7 @@ pppoeRouter.post(
       organizationId: req.organizationId,
       packageId: req.body?.packageId,
       chargeBalance: Boolean(req.body?.chargeBalance),
+      allowRepeat: req.body?.allowRepeat === true,
       adminEmail: req.admin?.email,
     });
     if (!doc) return res.status(404).json({ error: 'Not found' });
