@@ -30,14 +30,29 @@ function orgMatch(organizationId) {
  */
 async function salesSince(since, organizationId) {
   const scoped = Object.keys(orgMatch(organizationId)).length > 0;
-  const [online, tickets] = await Promise.all([
+  const [paid, tickets] = await Promise.all([
+    /* admin_dashboard = recorded by staff (named hotspot users, cash PPPoE renewals); the rest came in by MoMo. */
     Transaction.aggregate([
       { $match: { status: 'paid', createdAt: { $gte: since }, ...orgMatch(organizationId) } },
-      { $group: { _id: null, total: { $sum: '$amountCents' } } },
-    ]).then((r) => r[0]?.total ?? 0),
+      {
+        $group: {
+          _id: { $cond: [{ $eq: ['$provider', 'admin_dashboard'] }, 'office', 'online'] },
+          total: { $sum: '$amountCents' },
+        },
+      },
+    ]),
     activatedTicketSales(scoped ? String(organizationId).trim() : null, since),
   ]);
-  return { totalCents: online + tickets.cents, onlineCents: online, ticketCents: tickets.cents, ticketQty: tickets.qty };
+  const sum = (k) => paid.find((r) => r._id === k)?.total ?? 0;
+  const online = sum('online');
+  const office = sum('office');
+  return {
+    totalCents: online + office + tickets.cents,
+    onlineCents: online,
+    officeCents: office,
+    ticketCents: tickets.cents,
+    ticketQty: tickets.qty,
+  };
 }
 
 async function getPlatformOverview() {
@@ -108,7 +123,8 @@ export async function getDashboardSummary(organizationId) {
   ] = await Promise.all([
     Router.countDocuments(om),
     PlanPackage.countDocuments(om),
-    HotspotVoucher.countDocuments(om),
+    /* Named hotspot users are customers, not tickets. */
+    HotspotVoucher.countDocuments({ ...om, source: { $ne: 'user' } }),
     User.countDocuments(om),
     PppoeAccount.countDocuments(om),
     RemoteAccessSubscription.countDocuments(om),

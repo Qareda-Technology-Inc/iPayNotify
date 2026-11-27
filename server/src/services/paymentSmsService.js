@@ -58,6 +58,15 @@ export async function notifyTransactionPaidSms(tx, context) {
       : 'per package';
     const pkg = context.packageName || 'Hotspot bundle';
     message = `${branding.brandName}: Payment received. Code: ${context.code}. ${pkg}. Valid: ${vd}. Use as hotspot username & password.`;
+  } else if (context.kind === 'hotspot_user') {
+    const pkg = context.packageName || 'your plan';
+    const pass = String(context.password || '').trim();
+    message =
+      context.action === 'renew'
+        ? `${branding.brandName}: Wi-Fi user ${context.code} is renewed on ${pkg}. Log in on the Wi-Fi page to start.`
+        : `${branding.brandName}: Your Wi-Fi user name is ${context.code}` +
+          (pass ? ` and password ${pass}` : '') +
+          `. Plan: ${pkg}. Log in on the Wi-Fi page.`;
   } else if (context.kind === 'renewal') {
     let pkgLean = context.packageDoc;
     if (!pkgLean && tx.packageId) {

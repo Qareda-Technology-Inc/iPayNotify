@@ -113,7 +113,7 @@ function stockRows(organizationId, routerId) {
         routerId: oid(routerId),
         usedAt: null,
         issueSaleId: null,
-        source: { $ne: 'online' },
+        source: { $nin: ['online', 'user'] },
         $or: [{ validUntil: null }, { validUntil: { $gt: new Date() } }],
       },
     },

@@ -32,7 +32,9 @@ function formatPrice(pkg) {
 
 function spacedCode(code) {
   const raw = String(code || '').trim();
-  return raw.length === 6 ? `${raw.slice(0, 3)} ${raw.slice(3)}` : raw;
+  if (raw.length === 6) return `${raw.slice(0, 3)} ${raw.slice(3)}`;
+  if (raw.length === 8) return `${raw.slice(0, 4)} ${raw.slice(4)}`;
+  return raw;
 }
 
 function cardContext(v, opts) {
@@ -547,7 +549,7 @@ export function renderSheetSvg(designId, opts = {}) {
     seed = (seed * 48271) % 2147483647;
     const plan = SAMPLE_PLANS[i % SAMPLE_PLANS.length];
     const row = {
-      code: String(100000 + (seed % 900000)),
+      code: String(10000000 + (seed % 90000000)),
       packageId: { name: plan.name, priceCents: plan.priceCents, currency: plan.currency },
       elapsedSeconds: plan.elapsedSeconds,
       dataLimitBytes: plan.dataLimitBytes,
@@ -558,7 +560,7 @@ export function renderSheetSvg(designId, opts = {}) {
 }
 
 const SAMPLE_TICKET = {
-  code: '482193',
+  code: '48219376',
   packageId: { name: 'Daily pass', priceCents: 500, currency: 'GHS' },
   elapsedSeconds: 86400,
   dataLimitBytes: 1073741824,

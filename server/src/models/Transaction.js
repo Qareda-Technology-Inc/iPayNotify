@@ -27,7 +27,8 @@ const transactionSchema = new mongoose.Schema(
     kind: {
       type: String,
       /** org_subscription = an organisation paying its platform bill (meta.billedOrganizationId). */
-      enum: ['subscription', 'voucher', 'renewal', 'topup', 'org_subscription'],
+      /** hotspot_user = an admin created or renewed a named hotspot user (meta.voucherId, meta.action). */
+      enum: ['subscription', 'voucher', 'renewal', 'topup', 'org_subscription', 'hotspot_user'],
       required: true,
     },
     /** Platform take-rate applied when settling the org wallet (basis points). */

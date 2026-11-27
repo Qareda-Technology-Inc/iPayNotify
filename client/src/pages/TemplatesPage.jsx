@@ -684,7 +684,7 @@ export function TemplatesPage() {
 
   function downloadSample() {
     const sample = Array.from({ length: selectedSheet.perPage }, (_, i) => ({
-      code: String(100000 + ((i * 7919 + 4421) % 900000)),
+      code: String(10000000 + ((i * 7919 + 4421) % 90000000)),
       packageId: { name: 'Daily pass', priceCents: 500, currency: 'GHS' },
       elapsedSeconds: 86400,
       dataLimitBytes: 1073741824,

@@ -40,8 +40,16 @@ const hotspotVoucherSchema = new mongoose.Schema(
     /** Ticket operations: the issue (TicketSale) that handed this code to a seller. */
     issueSaleId: { type: mongoose.Schema.Types.ObjectId, ref: 'TicketSale', default: null, index: true },
     issuedAt: { type: Date, default: null },
-    /** `online` = bought by a customer on the portal; never handed to sellers. */
-    source: { type: String, enum: ['batch', 'online'], default: 'batch' },
+    /**
+     * `online` = bought by a customer on the portal; never handed to sellers.
+     * `user` = a named hotspot user (e.g. "richmond") added by an admin and renewed in place.
+     */
+    source: { type: String, enum: ['batch', 'online', 'user'], default: 'batch' },
+    /** Named users only: who the account is for. */
+    customerName: { type: String, trim: true, default: '' },
+    customerPhone: { type: String, trim: true, default: '' },
+    /** Named users only: last time an admin renewed it. */
+    renewedAt: { type: Date, default: null },
   },
   { timestamps: true }
 );

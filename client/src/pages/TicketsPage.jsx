@@ -5,6 +5,7 @@ import { routerDisplayName } from '../utils/routerDisplayName.js';
 import { downloadVouchersPdf, sheetOptions } from '../utils/exportVouchersPdf.js';
 import { VOUCHER_DESIGNS } from '../portal/designs.js';
 import { RouterTicketSyncModal } from '../components/RouterTicketSyncModal.jsx';
+import { AddHotspotUserPanel, RenewHotspotUserModal } from '../components/HotspotUserPanels.jsx';
 
 const PAGE_SIZE = 50;
 
@@ -89,8 +90,10 @@ export function TicketsPage() {
   const [printTitle, setPrintTitle] = useState('');
   const [printSheet, setPrintSheet] = useState('auto');
 
-  const [view, setView] = useState(/** @type {'tickets' | 'batches'} */ ('tickets'));
+  const [view, setView] = useState(/** @type {'tickets' | 'users' | 'batches'} */ ('tickets'));
   const [showGenerate, setShowGenerate] = useState(false);
+  const [showAddUser, setShowAddUser] = useState(false);
+  const [renewUser, setRenewUser] = useState(null);
   const [showRouterSync, setShowRouterSync] = useState(false);
 
   const [status, setStatus] = useState('unused');
@@ -108,14 +111,16 @@ export function TicketsPage() {
   const [selected, setSelected] = useState(() => new Set());
   const [busy, setBusy] = useState('');
 
+  const isUsers = view === 'users';
   const filters = useMemo(
     () => ({
+      type: isUsers ? 'user' : 'ticket',
       routerId: filterRouter,
       packageId: filterPackage,
-      batch: batch?.id || '',
+      batch: isUsers ? '' : batch?.id || '',
       q: query,
     }),
-    [filterRouter, filterPackage, batch, query]
+    [isUsers, filterRouter, filterPackage, batch, query]
   );
 
   useEffect(() => {
@@ -136,7 +141,7 @@ export function TicketsPage() {
   }, []);
 
   useEffect(() => {
-    const t = setTimeout(() => setQuery(search.replace(/\D/g, '')), 300);
+    const t = setTimeout(() => setQuery(search.replace(/[^A-Za-z0-9._-]/g, '')), 300);
     return () => clearTimeout(t);
   }, [search]);
 
@@ -287,6 +292,21 @@ export function TicketsPage() {
     }
   }
 
+  async function syncOneUser(v) {
+    setBusy('sync-user');
+    setError('');
+    setInfo('');
+    try {
+      await apiFetch(`/api/hotspot/vouchers/${v._id}/sync`, { method: 'POST', body: '{}' });
+      setInfo(`${v.code} was added to the router again.`);
+      await refreshAll();
+    } catch (e) {
+      setError(e.message);
+    } finally {
+      setBusy('');
+    }
+  }
+
   function openBatch(b) {
     setBatch(b);
     setFilterRouter('');
@@ -321,10 +341,22 @@ export function TicketsPage() {
   }
 
   const statCards = [
-    { id: 'unused', label: 'Unused', hint: 'Ready to sell', value: stats?.unused, accent: 'text-emerald-300' },
+    {
+      id: 'unused',
+      label: isUsers ? 'Not started' : 'Unused',
+      hint: isUsers ? 'Not logged in on this plan yet' : 'Ready to sell',
+      value: stats?.unused,
+      accent: 'text-emerald-300',
+    },
     { id: 'active', label: 'In use', hint: 'Logged in, time left', value: stats?.active, accent: 'text-sky-300' },
-    { id: 'expired', label: 'Expired', hint: 'Time or data used up', value: stats?.expired, accent: 'text-slate-300' },
-    { id: '', label: 'Total', hint: 'All tickets', value: stats?.total, accent: 'text-white' },
+    {
+      id: 'expired',
+      label: 'Expired',
+      hint: isUsers ? 'Plan used up — renew them' : 'Time or data used up',
+      value: stats?.expired,
+      accent: 'text-slate-300',
+    },
+    { id: '', label: 'Total', hint: isUsers ? 'All users' : 'All tickets', value: stats?.total, accent: 'text-white' },
   ];
 
   return (
@@ -360,7 +392,20 @@ export function TicketsPage() {
           </button>
           <button
             type="button"
-            onClick={() => setShowGenerate((v) => !v)}
+            onClick={() => {
+              setShowAddUser((v) => !v);
+              setShowGenerate(false);
+            }}
+            className="rounded-lg border border-emerald-600/60 px-4 py-2.5 text-sm font-semibold text-emerald-200 hover:bg-emerald-950/40"
+          >
+            {showAddUser ? 'Close' : 'Add user'}
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setShowGenerate((v) => !v);
+              setShowAddUser(false);
+            }}
             className="rounded-lg bg-emerald-600 px-4 py-2.5 text-sm font-semibold text-white shadow-lg shadow-emerald-900/30 hover:bg-emerald-500"
           >
             {showGenerate ? 'Close' : 'Generate tickets'}
@@ -385,6 +430,39 @@ export function TicketsPage() {
         routers={routers}
         initialRouterId={filterRouter}
         onSynced={refreshAll}
+      />
+
+      {showAddUser && (
+        <AddHotspotUserPanel
+          routers={routers}
+          packages={packages}
+          onError={setError}
+          onInfo={setInfo}
+          onCreated={async () => {
+            setView('users');
+            setStatus('');
+            await refreshAll();
+          }}
+        />
+      )}
+
+      <RenewHotspotUserModal
+        user={renewUser}
+        packages={packages}
+        onClose={() => setRenewUser(null)}
+        onRenewed={async (out, plan) => {
+          setRenewUser(null);
+          setError(
+            out.pushedToRouter
+              ? ''
+              : `Renewed, but the router was not updated${out.routerError ? ` (${out.routerError})` : ''}. Use “Sync” on the user.`
+          );
+          setInfo(
+            `Renewed ${out.user.code} on ${plan?.name || 'the plan'}` +
+              (out.sale ? ` — recorded as a sale of GHS ${(out.sale.amountCents / 100).toFixed(2)}.` : '.')
+          );
+          await refreshAll();
+        }}
       />
 
       {showGenerate && (
@@ -434,6 +512,7 @@ export function TicketsPage() {
         <div className="flex gap-1">
           {[
             { id: 'tickets', label: 'Tickets' },
+            { id: 'users', label: 'Users' },
             { id: 'batches', label: 'Batches' },
           ].map((t) => (
             <button
@@ -450,7 +529,7 @@ export function TicketsPage() {
             </button>
           ))}
         </div>
-        <div className="mb-2 flex flex-wrap items-center gap-3">
+        <div className={`mb-2 flex flex-wrap items-center gap-3 ${isUsers ? 'invisible' : ''}`}>
           <label className="flex items-center gap-2 text-xs text-slate-400">
             Print design
             <select value={printDesign} onChange={(e) => setPrintDesign(e.target.value)} className={smallSelectCls}>
@@ -474,7 +553,7 @@ export function TicketsPage() {
         </div>
       </div>
 
-      {view === 'tickets' ? (
+      {view === 'tickets' || view === 'users' ? (
         <section className="space-y-3">
           <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
             <div className="flex flex-wrap items-center gap-2">
@@ -488,14 +567,13 @@ export function TicketsPage() {
                       status === t.id ? 'bg-slate-800 text-white' : 'text-slate-400 hover:text-slate-200'
                     }`}
                   >
-                    {t.label}
+                    {isUsers && t.id === 'unused' ? 'Not started' : t.label}
                   </button>
                 ))}
               </div>
               <input
                 type="search"
-                inputMode="numeric"
-                placeholder="Search code…"
+                placeholder={isUsers ? 'Search user…' : 'Search code…'}
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
                 className="w-36 rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-slate-200 outline-none focus:border-slate-500"
@@ -541,6 +619,7 @@ export function TicketsPage() {
                   Clear {stats.expired} expired
                 </button>
               )}
+              {!isUsers && (
               <button
                 type="button"
                 disabled={busy === 'print' || !(stats?.unused > 0)}
@@ -550,6 +629,7 @@ export function TicketsPage() {
               >
                 {busy === 'print' ? 'Preparing…' : `Print ${stats?.unused ?? 0} unused`}
               </button>
+              )}
             </div>
           </div>
 
@@ -562,6 +642,7 @@ export function TicketsPage() {
                 ) : null}
               </span>
               <div className="flex gap-2">
+                {!isUsers && (
                 <button
                   type="button"
                   disabled={!selectedPrintable}
@@ -570,6 +651,7 @@ export function TicketsPage() {
                 >
                   Print selected
                 </button>
+                )}
                 <button
                   type="button"
                   disabled={busy === 'delete'}
@@ -602,7 +684,7 @@ export function TicketsPage() {
                       className="rounded border-slate-600"
                     />
                   </th>
-                  <th className="px-3 py-3 font-medium">Code</th>
+                  <th className="px-3 py-3 font-medium">{isUsers ? 'User' : 'Code'}</th>
                   <th className="px-3 py-3 font-medium">Plan</th>
                   <th className="px-3 py-3 font-medium">Router</th>
                   <th className="px-3 py-3 font-medium">Status</th>
@@ -618,9 +700,11 @@ export function TicketsPage() {
                     <td colSpan={9} className="px-4 py-10 text-center text-slate-500">
                       {listLoading
                         ? 'Loading…'
-                        : status === 'unused'
-                          ? 'No unused tickets. Use “Generate tickets” to create a batch.'
-                          : 'No tickets match these filters.'}
+                        : isUsers
+                          ? 'No users here. Use “Add user” to add one, e.g. richmond.'
+                          : status === 'unused'
+                            ? 'No unused tickets. Use “Generate tickets” to create a batch.'
+                            : 'No tickets match these filters.'}
                     </td>
                   </tr>
                 ) : (
@@ -638,7 +722,22 @@ export function TicketsPage() {
                             className="rounded border-slate-600"
                           />
                         </td>
-                        <td className="px-3 py-2 font-mono text-base tracking-wider text-emerald-400">{v.code}</td>
+                        <td className="px-3 py-2">
+                          <span className="font-mono text-base tracking-wider text-emerald-400">{v.code}</span>
+                          {isUsers && (
+                            <span className="block text-[11px] text-slate-500">
+                              {v.password ? (
+                                <>
+                                  Password <span className="font-mono text-slate-300">{v.password}</span>
+                                </>
+                              ) : (
+                                'No password'
+                              )}
+                              {v.customerName ? ` · ${v.customerName}` : ''}
+                              {v.customerPhone ? ` · ${v.customerPhone}` : ''}
+                            </span>
+                          )}
+                        </td>
                         <td className="px-3 py-2">
                           <span className="text-slate-200">{v.packageId?.name || v.profileName || '—'}</span>
                           <span className="block text-[11px] text-slate-500">
@@ -654,7 +753,7 @@ export function TicketsPage() {
                         </td>
                         <td className="px-3 py-2">
                           <span className={`rounded-md px-2 py-0.5 text-xs ring-1 ${STATUS_STYLE[st]}`}>
-                            {STATUS_LABEL[st]}
+                            {isUsers && st === 'unused' ? 'Not started' : STATUS_LABEL[st]}
                           </span>
                           {v.lockedMac ? (
                             <span className="mt-0.5 block font-mono text-[10px] text-slate-500">{v.lockedMac}</span>
@@ -669,7 +768,27 @@ export function TicketsPage() {
                           {v.validUntil ? formatDate(v.validUntil) : st === 'unused' ? 'Starts at first login' : '—'}
                         </td>
                         <td className="px-3 py-2 text-xs text-slate-500">{formatDate(v.createdAt)}</td>
-                        <td className="px-3 py-2 text-right">
+                        <td className="whitespace-nowrap px-3 py-2 text-right">
+                          {isUsers && (
+                            <>
+                              <button
+                                type="button"
+                                onClick={() => setRenewUser(v)}
+                                className="mr-3 text-xs font-semibold text-emerald-300 hover:text-emerald-200"
+                              >
+                                Renew
+                              </button>
+                              <button
+                                type="button"
+                                disabled={busy === 'sync-user'}
+                                onClick={() => syncOneUser(v)}
+                                title="Add this user to the router again (e.g. after the router was offline)"
+                                className="mr-3 text-xs text-slate-300 hover:text-white disabled:opacity-50"
+                              >
+                                Sync
+                              </button>
+                            </>
+                          )}
                           <button
                             type="button"
                             disabled={busy === 'delete'}
@@ -691,7 +810,7 @@ export function TicketsPage() {
             <span>
               {list.total
                 ? `${(page - 1) * PAGE_SIZE + 1}–${Math.min(page * PAGE_SIZE, list.total)} of ${list.total}`
-                : '0 tickets'}
+                : isUsers ? '0 users' : '0 tickets'}
             </span>
             <div className="flex gap-2">
               <button
@@ -1013,7 +1132,7 @@ function GeneratePanel({ routers, packages, onError, onInfo, onCreated, onPrint,
               onChange={(e) => setCount(e.target.value)}
               className={inputCls}
             />
-            <span className="mt-1.5 block text-xs text-slate-500">Up to 500 unique 6-digit codes per batch</span>
+            <span className="mt-1.5 block text-xs text-slate-500">Up to 500 unique 8-digit codes per batch</span>
           </label>
         </div>
 

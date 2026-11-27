@@ -50,7 +50,7 @@ export async function activatedTicketSales(organizationId, since) {
       { $group: { _id: '$issueSaleId', qty: { $sum: 1 } } },
     ]),
     HotspotVoucher.aggregate([
-      { $match: { ...org, issueSaleId: null, source: { $ne: 'online' }, usedAt: { $gte: since } } },
+      { $match: { ...org, issueSaleId: null, source: { $nin: ['online', 'user'] }, usedAt: { $gte: since } } },
       { $group: { _id: { router: '$routerId', pkg: '$packageId' }, qty: { $sum: 1 } } },
     ]),
   ]);
@@ -91,7 +91,7 @@ async function gatherRows(organizationId, from, to, tz) {
         $match: {
           organizationId: org,
           issueSaleId: null,
-          source: { $ne: 'online' },
+          source: { $nin: ['online', 'user'] },
           usedAt: { $gte: from, $lte: to },
         },
       },
@@ -103,10 +103,18 @@ async function gatherRows(organizationId, from, to, tz) {
       },
     ]),
     Transaction.aggregate([
-      { $match: { organizationId: org, kind: 'voucher', status: 'paid', createdAt: { $gte: from, $lte: to } } },
+      /* hotspot_user = a named user created or renewed at the office, recorded at the amount received. */
+      {
+        $match: {
+          organizationId: org,
+          kind: { $in: ['voucher', 'hotspot_user'] },
+          status: 'paid',
+          createdAt: { $gte: from, $lte: to },
+        },
+      },
       {
         $group: {
-          _id: { router: '$meta.routerId', pkg: '$packageId', day: dayExpr('$createdAt', tz) },
+          _id: { kind: '$kind', router: '$meta.routerId', pkg: '$packageId', day: dayExpr('$createdAt', tz) },
           qty: { $sum: 1 },
           cents: { $sum: '$amountCents' },
         },
@@ -178,7 +186,7 @@ async function gatherRows(organizationId, from, to, tz) {
     const routerId = str(r._id.router);
     rows.push({
       day: r._id.day,
-      channel: 'online',
+      channel: r._id.kind === 'hotspot_user' ? 'office' : 'online',
       routerId,
       siteId: siteOfRouter.get(routerId) || '',
       packageId: str(r._id.pkg),

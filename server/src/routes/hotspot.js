@@ -17,6 +17,7 @@ import {
   syncVoucherToRouter,
 } from '../services/hotspotService.js';
 import { syncHotspotExpiryScheduler } from '../services/hotspotExpirySchedulerService.js';
+import { createHotspotUser, renewHotspotUser } from '../services/hotspotUserService.js';
 import { pushCaptivePortalToRouter } from '../services/captivePortalPushService.js';
 import { asyncHandler } from '../middleware/asyncHandler.js';
 import { archiveLinkedUsage } from '../services/ticketLedgerService.js';
@@ -99,6 +100,7 @@ function ticketFilterFromQuery(req, { withStatus = true, defaultStatus = '' } = 
     packageId: src.packageId,
     batch: src.batch,
     q: src.q,
+    type: src.type,
   });
 }
 
@@ -214,6 +216,63 @@ hotspotRouter.post(
         routerError: failedById.get(String(v._id)) || undefined,
       }))
     );
+  })
+);
+
+/** Named hotspot user: a typed user name (and optional password) on a plan, instead of a generated ticket. */
+function hotspotUserJson(out) {
+  const v = out.user;
+  return {
+    user: {
+      _id: v._id,
+      code: v.code,
+      password: v.password || '',
+      packageId: v.packageId,
+      routerId: v.routerId,
+      hotspotServer: v.hotspotServer || '',
+      customerName: v.customerName || '',
+      customerPhone: v.customerPhone || '',
+      renewedAt: v.renewedAt,
+    },
+    pushedToRouter: !out.routerError,
+    routerError: out.routerError,
+    sale: out.sale,
+  };
+}
+
+/** Body: { routerId, packageId, username, password?, generatePassword?, hotspotServer?, customerName?, customerPhone?, amountCents? } */
+hotspotRouter.post(
+  '/users',
+  asyncHandler(async (req, res) => {
+    const b = req.body || {};
+    const out = await createHotspotUser({
+      organizationId: req.organizationId,
+      routerId: b.routerId,
+      packageId: b.packageId,
+      username: b.username,
+      password: b.password,
+      generatePassword: b.generatePassword === true,
+      hotspotServer: b.hotspotServer,
+      customerName: b.customerName,
+      customerPhone: b.customerPhone,
+      amountCents: b.amountCents,
+      adminEmail: req.admin?.email,
+    });
+    res.status(201).json(hotspotUserJson(out));
+  })
+);
+
+/** Body: { packageId?, amountCents? } — fresh period; the clock starts at the next login. */
+hotspotRouter.post(
+  '/users/:id/renew',
+  asyncHandler(async (req, res) => {
+    const out = await renewHotspotUser(req.params.id, {
+      organizationId: req.organizationId,
+      packageId: req.body?.packageId,
+      amountCents: req.body?.amountCents,
+      adminEmail: req.admin?.email,
+    });
+    res.json(hotspotUserJson(out));
   })
 );
 

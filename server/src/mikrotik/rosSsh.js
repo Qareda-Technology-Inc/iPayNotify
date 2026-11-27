@@ -279,8 +279,8 @@ export function parseAsValuePrintOutput(stdout) {
     /* Drop a row index only (`0;.id=`). A leading voucher code (`482193;address=`) is the username. */
     line = line.replace(/^\d+\s+(?=[A-Za-z_.])/ , '');
     if (/^\d+;\.id=/i.test(line)) line = line.replace(/^\d+;/, '');
-    const bareCode = /^(\d{4,});([\s\S]*)$/.exec(line);
-    if (bareCode && !/(?:^|;)user=/.test(line)) {
+    const bareCode = /^([A-Za-z0-9]*\d[A-Za-z0-9]*);([\s\S]*)$/.exec(line);
+    if (bareCode && bareCode[1].length >= 4 && !/(?:^|;)user=/.test(line)) {
       line = `user=${bareCode[1]};${bareCode[2]}`;
     }
 

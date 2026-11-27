@@ -111,21 +111,31 @@ export async function recordHotspotLoginEvent({ key, code, mac }) {
   return { ok: true, known: true, validUntil: voucher.validUntil || null };
 }
 
-function randomNumericCode(length = 6) {
-  const n = Math.min(10, Math.max(4, Math.floor(Number(length) || 6)));
-  /* Avoid leading zeros for consistent 6-digit look when n=6 → 100000–999999 */
-  if (n === 6) {
-    const num = 100000 + (crypto.randomBytes(3).readUIntBE(0, 3) % 900000);
-    return String(num);
-  }
-  let out = '';
-  const bytes = crypto.randomBytes(n);
-  for (let i = 0; i < n; i++) out += String(bytes[i] % 10);
-  if (out[0] === '0') out = `1${out.slice(1)}`;
-  return out;
+/** Length of new ticket codes. Older 6-digit codes, and codes with letters, still work everywhere. */
+export const TICKET_CODE_LENGTH = 8;
+
+/** A ticket code: 4–16 letters or numbers (what MikroTik accepts as a hotspot user name here). */
+export function isTicketCode(code) {
+  return /^[A-Za-z0-9]{4,16}$/.test(String(code || ''));
 }
 
-async function uniqueNumericCode(routerId, length = 6) {
+/** A named hotspot user: 3–32 letters, numbers, dot, dash or underscore, starting with a letter or number. */
+export function isHotspotUserName(name) {
+  return /^[A-Za-z0-9][A-Za-z0-9._-]{2,31}$/.test(String(name || ''));
+}
+
+/** Named users keep their password; tickets log in with the code alone. */
+function routerPasswordFor(voucher) {
+  return voucher.codeType === 'user_pass' ? String(voucher.password || '') : '';
+}
+
+function randomNumericCode(length = TICKET_CODE_LENGTH) {
+  const n = Math.min(10, Math.max(4, Math.floor(Number(length) || TICKET_CODE_LENGTH)));
+  /* No leading zero, so a code never looks shorter than it is: first digit 1–9. */
+  return String(crypto.randomInt(1, 10)) + Array.from({ length: n - 1 }, () => crypto.randomInt(0, 10)).join('');
+}
+
+async function uniqueNumericCode(routerId, length = TICKET_CODE_LENGTH) {
   for (let i = 0; i < 40; i++) {
     const code = randomNumericCode(length);
     const exists = await HotspotVoucher.findOne({ routerId, code });
@@ -258,7 +268,7 @@ export async function listHotspotServersForRouter(routerId, organizationId) {
 }
 
 /**
- * Preview unique 6-digit codes without writing to DB / router.
+ * Preview unique ticket codes without writing to DB / router.
  */
 export async function previewVouchers({
   count,
@@ -295,7 +305,7 @@ export async function previewVouchers({
   let guard = 0;
   while (codes.length < n && guard < n * 50) {
     guard++;
-    const code = randomNumericCode(6);
+    const code = randomNumericCode();
     if (used.has(code) || taken.has(code)) continue;
     used.add(code);
     codes.push(code);
@@ -313,7 +323,7 @@ export async function previewVouchers({
   };
 }
 
-function pausedSecondsFromPackage(pkg) {
+export function pausedSecondsFromPackage(pkg) {
   const type = pkg.ticketDurationType || 'elapsed';
   if (type === 'elapsed') return undefined;
   const paused = Number(pkg.pausedSeconds);
@@ -334,7 +344,7 @@ export function macCookieSecondsFor(pkg) {
   return Math.min(MAX_MAC_COOKIE_SECONDS, Math.max(3600, seconds));
 }
 
-function elapsedSecondsFromPackage(pkg) {
+export function elapsedSecondsFromPackage(pkg) {
   const type = pkg.ticketDurationType || 'elapsed';
   if (type === 'paused') return undefined;
   const elapsed = Number(pkg.elapsedSeconds);
@@ -365,7 +375,7 @@ export async function syncVoucherToRouter(voucher) {
 
     const row = await hs.addHotspotUser(api, {
       name: voucher.code,
-      password: '',
+      password: routerPasswordFor(voucher),
       profile: voucher.profileName || 'default',
       server: voucher.hotspotServer || undefined,
       comment,
@@ -381,7 +391,7 @@ export async function syncVoucherToRouter(voucher) {
         () => {}
       );
     }
-    voucher.password = '';
+    if (voucher.codeType !== 'user_pass') voucher.password = '';
     voucher.mikrotikInternalId = row?.['.id'] || row?.id || undefined;
     await voucher.save();
   });
@@ -423,7 +433,7 @@ async function pushVoucherBatchToRouter(vouchers, router, pkg) {
 
     const userFor = (voucher) => ({
       name: voucher.code,
-      password: '',
+      password: routerPasswordFor(voucher),
       profile: profileName,
       server: voucher.hotspotServer || undefined,
       comment: formatMikroTicketComment({
@@ -476,7 +486,9 @@ async function pushVoucherBatchToRouter(vouchers, router, pkg) {
     }
   });
 
-  const ok = vouchers.filter((v) => !result.failed.some((f) => f.id === String(v._id)));
+  const ok = vouchers.filter(
+    (v) => v.codeType !== 'user_pass' && !result.failed.some((f) => f.id === String(v._id))
+  );
   for (const v of ok) {
     v.password = '';
     v.mikrotikInternalId = undefined;
@@ -526,7 +538,7 @@ export async function removeVoucherFromRouter(voucher) {
 
 /**
  * Generate vouchers from a hotspot package; DB is source of truth, then push to router.
- * Codes are unique 6-digit numbers. Pass `codes` from preview to create the same set.
+ * Codes are unique 8-digit numbers. Pass `codes` from preview to create the same set.
  */
 export async function generateVouchers({
   count,
@@ -537,7 +549,11 @@ export async function generateVouchers({
   pushToRouter = true,
   organizationId,
   source = 'batch',
+  password = '',
+  customerName = '',
+  customerPhone = '',
 }) {
+  const isUser = source === 'user';
   const pkgQ = { _id: packageId };
   if (
     organizationId != null &&
@@ -563,7 +579,7 @@ export async function generateVouchers({
   const fromPreview = Array.isArray(previewCodes)
     ? previewCodes
         .map((c) => String(c || '').trim())
-        .filter((c) => /^\d{6}$/.test(c))
+        .filter(isUser ? isHotspotUserName : isTicketCode)
     : [];
   const n =
     fromPreview.length > 0
@@ -602,7 +618,7 @@ export async function generateVouchers({
     let guard = 0;
     while (codes.length < n && guard < n * 50) {
       guard++;
-      const code = randomNumericCode(6);
+      const code = randomNumericCode();
       if (usedInBatch.has(code) || taken.has(code)) continue;
       usedInBatch.add(code);
       codes.push(code);
@@ -622,8 +638,11 @@ export async function generateVouchers({
     routerId: router._id,
     batchId,
     code,
-    password: '',
-    codeType: 'pin',
+    password: isUser ? String(password || '') : '',
+    codeType: isUser ? 'user_pass' : 'pin',
+    ...(isUser
+      ? { customerName: String(customerName || '').trim(), customerPhone: String(customerPhone || '').trim() }
+      : {}),
     hotspotServer: serverName,
     profileName,
     dataLimitBytes: pkg.dataLimitBytes,
@@ -632,7 +651,7 @@ export async function generateVouchers({
     usersPerTicket: Math.max(1, Number(pkg.usersPerTicket) || 1),
     speedUpMbps: pkg.speedUpMbps,
     speedDownMbps: pkg.speedDownMbps,
-    source: source === 'online' ? 'online' : 'batch',
+    source: ['online', 'user'].includes(source) ? source : 'batch',
   }));
 
   const vouchers = await HotspotVoucher.insertMany(docs, { ordered: true });
@@ -777,13 +796,17 @@ function batchClause(batch) {
 /**
  * @param {{ base?: object, status?: string, routerId?: string, packageId?: string, batch?: string, q?: string, now?: Date }} f
  */
-export function buildTicketFilter({ base = {}, status, routerId, packageId, batch, q, now = new Date() } = {}) {
+export function buildTicketFilter({ base = {}, status, routerId, packageId, batch, q, type, now = new Date() } = {}) {
   const and = [base];
+  /* `user` = named hotspot users only; `ticket` = everything else. */
+  if (type === 'user') and.push({ source: 'user' });
+  else if (type === 'ticket') and.push({ source: { $ne: 'user' } });
   if (routerId && mongoose.isValidObjectId(String(routerId))) and.push({ routerId: String(routerId) });
   if (packageId && mongoose.isValidObjectId(String(packageId))) and.push({ packageId: String(packageId) });
   if (batch) and.push(batchClause(batch));
-  const code = String(q || '').replace(/\D/g, '');
-  if (code) and.push({ code: { $regex: `^${code}` } });
+  /* Letters, numbers, dot, dash and underscore; escaped so the search is safe as a regex; any case matches. */
+  const code = String(q || '').replace(/[^A-Za-z0-9._-]/g, '').replace(/[.]/g, '\\.');
+  if (code) and.push({ code: { $regex: `^${code}`, $options: 'i' } });
   if (status) and.push(ticketStatusClause(status, now));
   const parts = and.filter((c) => Object.keys(c).length);
   return parts.length ? { $and: parts } : {};
@@ -821,7 +844,8 @@ export async function listTicketBatches(base = {}, { limit = 100 } = {}) {
   const now = new Date();
   const isNull = (f) => ({ $eq: [{ $ifNull: [f, null] }, null] });
   const notExpired = { $or: [isNull('$validUntil'), { $gte: ['$validUntil', now] }] };
-  const match = { ...base };
+  /* Named users are one row each and are listed on their own tab, not as batches. */
+  const match = { ...base, source: { $ne: 'user' } };
   if (typeof match.organizationId === 'string') {
     match.organizationId = new mongoose.Types.ObjectId(match.organizationId);
   }

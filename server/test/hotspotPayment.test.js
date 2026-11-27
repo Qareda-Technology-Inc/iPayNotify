@@ -135,7 +135,7 @@ describe('voucher fulfilment after payment', () => {
     const afterFailure = await tx();
     expect(afterFailure.status).toBe('paid');
     expect(afterFailure.meta.fulfillment).toBe('router_pending');
-    expect(afterFailure.meta.voucherCode).toMatch(/^\d{6}$/);
+    expect(afterFailure.meta.voucherCode).toMatch(/^\d{8}$/);
     expect(mocks.notifyTransactionPaidSms).not.toHaveBeenCalled();
 
     const summary = await retryPaidFulfillments();

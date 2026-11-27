@@ -345,8 +345,9 @@ h1{margin:0;font-size:32px;line-height:1.1;font-weight:800;letter-spacing:-.025e
 .card{margin-top:24px;padding:22px;border-radius:24px;border:1px solid ${c.line};background:${c.card};box-shadow:0 30px 60px -32px rgba(0,0,0,.5);-webkit-backdrop-filter:blur(14px);backdrop-filter:blur(14px)}
 form{margin:0}
 label{display:block;margin:0 0 8px;font-size:12px;font-weight:700;text-transform:uppercase;letter-spacing:.12em;color:${c.muted}}
-input[type=text]{width:100%;padding:16px;border:1.5px solid ${c.fieldBorder};border-radius:16px;background:${c.field};color:${c.text};font-family:${MONO};font-size:26px;font-weight:700;letter-spacing:.32em;text-align:center;outline:none;transition:border-color .15s,box-shadow .15s}
-input[type=text]:focus{border-color:${c.accent};box-shadow:0 0 0 4px ${c.ring}}
+input[type=text],input[type=password]{width:100%;padding:16px;border:1.5px solid ${c.fieldBorder};border-radius:16px;background:${c.field};color:${c.text};font-family:${MONO};font-size:26px;font-weight:700;letter-spacing:.32em;text-align:center;outline:none;transition:border-color .15s,box-shadow .15s}
+input[type=text]:focus,input[type=password]:focus{border-color:${c.accent};box-shadow:0 0 0 4px ${c.ring}}
+.pw{margin-top:12px}.pw summary{cursor:pointer;list-style:none;text-align:center;font-size:13px;font-weight:600;color:${c.muted}}.pw summary::-webkit-details-marker{display:none}.pw[open] summary{margin-bottom:10px}
 button{width:100%;margin-top:14px;padding:16px;border:0;border-radius:16px;background:linear-gradient(135deg,${c.accent},${c.accent2});color:${c.accentText};font-family:inherit;font-size:16px;font-weight:700;cursor:pointer;box-shadow:0 16px 30px -14px ${c.accent}}
 button:active{transform:translateY(1px)}
 .err{margin:0 0 14px;padding:10px 12px;border:1px solid #fecaca;border-radius:12px;background:#fef2f2;color:#991b1b;font-size:14px}
@@ -363,7 +364,7 @@ button:active{transform:translateY(1px)}
 .tile .tn{font-size:13px;font-weight:600;color:${c.muted}}
 .tile .tp{font-size:22px;font-weight:800;letter-spacing:-.02em;color:${c.price}}
 .tile .td{font-size:12px;line-height:1.4;color:${c.muted}}
-@media(max-width:340px){.tiles{grid-template-columns:1fr}h1{font-size:28px}.card{padding:18px}input[type=text]{padding:14px 10px;font-size:21px;letter-spacing:.2em}}
+@media(max-width:340px){.tiles{grid-template-columns:1fr}h1{font-size:28px}.card{padding:18px}input[type=text],input[type=password]{padding:14px 10px;font-size:21px;letter-spacing:.2em}}
 .steps{display:flex;gap:8px;margin:28px 0 0;padding:0;list-style:none}
 .steps li{flex:1;font-size:12px;line-height:1.35;text-align:center;color:${c.muted}}
 .steps b{display:flex;align-items:center;justify-content:center;width:26px;height:26px;margin:0 auto 6px;border:1px solid ${c.line};border-radius:50%;background:${c.plan};color:${c.text};font-size:12px}
@@ -420,7 +421,8 @@ h1{margin:0;font-size:27px;line-height:1.2;color:${headColor}}
 .card h1{color:${t.layout === 'glass' ? '#fff' : c.text}}.card .sub{color:${c.muted}}
 form{margin-top:18px}
 label{display:block;margin:0 0 6px;font-size:12px;font-weight:600;text-transform:uppercase;letter-spacing:.08em;color:${c.muted}}
-input[type=text]{width:100%;border:2px solid ${c.fieldBorder};background:${c.field};color:${t.layout === 'glass' ? '#fff' : c.text};border-radius:${Math.max(4, r - 8)}px;padding:14px;font-size:24px;letter-spacing:.3em;font-family:${MONO};outline:none}
+input[type=text],input[type=password]{width:100%;border:2px solid ${c.fieldBorder};background:${c.field};color:${t.layout === 'glass' ? '#fff' : c.text};border-radius:${Math.max(4, r - 8)}px;padding:14px;font-size:24px;letter-spacing:.3em;font-family:${MONO};outline:none}
+.pw{margin-top:12px}.pw summary{cursor:pointer;list-style:none;text-align:center;font-size:13px;font-weight:600;color:${c.muted}}.pw summary::-webkit-details-marker{display:none}.pw[open] summary{margin-bottom:10px}
 button{width:100%;margin-top:14px;border:0;border-radius:${Math.max(4, r - 8)}px;background:${c.accent};color:${c.accentText};font-size:16px;font-weight:700;padding:15px;cursor:pointer;font-family:inherit}
 .err{margin:14px 0 0;color:#991b1b;background:#fef2f2;border:1px solid #fecaca;border-radius:10px;padding:10px 12px;font-size:14px}
 .buy{display:block;margin-top:14px;text-align:center;font-size:14px;font-weight:700;text-decoration:none;color:${t.layout === 'glass' ? '#fff' : c.accent}}
@@ -499,9 +501,12 @@ export function renderLoginPage(o = {}) {
 <form action="${action}" method="post"${formAttrs}>
 <input type="hidden" name="dst" value="${dst}">
 <input type="hidden" name="popup" value="true">
-<label for="code">Access code</label>
+<label for="code">Access code or user name</label>
 <input id="code" type="text" name="username" value="${username}" autocomplete="off" autocapitalize="off" spellcheck="false">
-<input type="hidden" name="password" value="">
+<details class="pw"><summary>Have a password?</summary>
+<label for="pw">Password</label>
+<input id="pw" type="password" name="password" value="" autocomplete="off">
+</details>
 <button type="submit">${esc(buttonLabel)}</button>
 </form>`;
   const form = `${formCore}

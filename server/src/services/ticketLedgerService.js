@@ -226,7 +226,7 @@ function stockQuery(organizationId, routerId, packageId) {
     packageId: oid(packageId),
     usedAt: null,
     issueSaleId: null,
-    source: { $ne: 'online' },
+    source: { $nin: ['online', 'user'] },
     $or: [{ validUntil: null }, { validUntil: { $gt: new Date() } }],
   };
 }
@@ -242,7 +242,7 @@ export async function backfillOnlineVouchers(organizationId) {
     hotspotVoucherId: { $ne: null },
   });
   if (ids.length) {
-    await HotspotVoucher.updateMany({ _id: { $in: ids }, source: { $ne: 'online' } }, { $set: { source: 'online' } });
+    await HotspotVoucher.updateMany({ _id: { $in: ids }, source: { $nin: ['online', 'user'] } }, { $set: { source: 'online' } });
   }
   onlineBackfilled.add(key);
 }

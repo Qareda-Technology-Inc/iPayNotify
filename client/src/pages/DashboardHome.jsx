@@ -28,7 +28,8 @@ function formatCedi(cents) {
 /** Where the sales came from: online MoMo payments and tickets customers activated. */
 function salesSplit(s) {
   if (!s) return undefined;
-  return `MoMo ${formatCedi(s.onlineCents)} · ${s.ticketQty} ticket${s.ticketQty === 1 ? '' : 's'} activated ${formatCedi(s.ticketCents)}`;
+  const office = s.officeCents ? ` · Office ${formatCedi(s.officeCents)}` : '';
+  return `MoMo ${formatCedi(s.onlineCents)} · ${s.ticketQty} ticket${s.ticketQty === 1 ? '' : 's'} activated ${formatCedi(s.ticketCents)}${office}`;
 }
 
 function StatCard({ label, value, sub }) {
