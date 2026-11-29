@@ -26,7 +26,11 @@ import {
 } from '../services/hotspotUserService.js';
 import { pushCaptivePortalToRouter } from '../services/captivePortalPushService.js';
 import { asyncHandler } from '../middleware/asyncHandler.js';
-import { archiveLinkedUsage } from '../services/ticketLedgerService.js';
+import {
+  archiveLinkedUsage,
+  issueIdsForSellerKey,
+  sellerCodeHoldings,
+} from '../services/ticketLedgerService.js';
 import { requireRoles } from '../middleware/requireRoles.js';
 import { orgQuery } from '../utils/tenantScope.js';
 
@@ -97,9 +101,18 @@ hotspotRouter.post(
     res.json(preview);
   })
 );
-function ticketFilterFromQuery(req, { withStatus = true, defaultStatus = '' } = {}) {
+/** `seller`: a seller key from /vouchers/sellers, or `stock` for codes not handed to any seller. */
+async function ticketFilterFromQuery(req, { withStatus = true, defaultStatus = '' } = {}) {
   const src = { ...req.query, ...(req.method === 'POST' ? req.body : {}) };
+  const seller = String(src.seller || '').trim();
+  const sellerFilter =
+    seller === 'stock'
+      ? { inStock: true }
+      : seller
+        ? { issueSaleIds: await issueIdsForSellerKey(req.organizationId, seller) }
+        : {};
   return buildTicketFilter({
+    ...sellerFilter,
     base: orgQuery(req.organizationId),
     status: withStatus ? String(src.status || defaultStatus || '') : '',
     routerId: src.routerId,
@@ -110,12 +123,20 @@ function ticketFilterFromQuery(req, { withStatus = true, defaultStatus = '' } = 
   });
 }
 
+/** Sellers that were handed codes, with how many of them are still not activated. */
+hotspotRouter.get(
+  '/vouchers/sellers',
+  asyncHandler(async (req, res) => {
+    res.json(await sellerCodeHoldings(req.organizationId));
+  })
+);
+
 /** GET /vouchers?status=unused|active|expired&routerId=&packageId=&batch=&q=&page=&limit= */
 hotspotRouter.get(
   '/vouchers',
   asyncHandler(async (req, res) => {
     res.json(
-      await listTickets(ticketFilterFromQuery(req), {
+      await listTickets(await ticketFilterFromQuery(req), {
         page: req.query.page,
         limit: req.query.limit,
       })
@@ -126,7 +147,7 @@ hotspotRouter.get(
 hotspotRouter.get(
   '/vouchers/stats',
   asyncHandler(async (req, res) => {
-    res.json(await ticketStats(ticketFilterFromQuery(req, { withStatus: false })));
+    res.json(await ticketStats(await ticketFilterFromQuery(req, { withStatus: false })));
   })
 );
 
@@ -141,7 +162,7 @@ hotspotRouter.get(
 hotspotRouter.get(
   '/vouchers/export',
   asyncHandler(async (req, res) => {
-    const filter = ticketFilterFromQuery(req, { defaultStatus: 'unused' });
+    const filter = await ticketFilterFromQuery(req, { defaultStatus: 'unused' });
     const max = 3000;
     const items = await HotspotVoucher.find(filter)
       .populate('packageId', 'name priceCents currency')
@@ -169,7 +190,7 @@ hotspotRouter.post(
     if (ids.length) {
       filter = { $and: [orgQuery(req.organizationId), { _id: { $in: ids.slice(0, 2000) } }] };
     } else if (req.body?.status === 'expired') {
-      filter = ticketFilterFromQuery(req);
+      filter = await ticketFilterFromQuery(req);
     } else {
       return res.status(400).json({ error: 'Pass ticket ids, or status "expired" to clear expired tickets.' });
     }

@@ -4,7 +4,10 @@ vi.mock('../src/services/ticketNotificationService.js', () => ({ notifyTicketTra
 
 const { HotspotVoucher, TicketSite, TicketSiteSeller, TicketType } = await import('../src/models/index.js');
 const { generateVouchers } = await import('../src/services/hotspotService.js');
-const { collectFromSeller, returnTickets, issuesWithBalances } = await import('../src/services/ticketLedgerService.js');
+const { collectFromSeller, returnTickets, issuesWithBalances, issueIdsForSellerKey, sellerCodeHoldings } = await import(
+  '../src/services/ticketLedgerService.js'
+);
+const { buildTicketFilter, ticketStats } = await import('../src/services/hotspotService.js');
 const { addSellerAtRouter, issueAtRouter, plansForRouter, siteForRouter, ticketOpsOverview } = await import(
   '../src/services/ticketOpsService.js'
 );
@@ -92,6 +95,30 @@ describe('ticket operations by router', () => {
     await expect(returnTickets({ organizationId: org._id, admin, issueSaleId: issue._id, quantity: 1 })).rejects.toThrow(
       /already paid/
     );
+  });
+
+  it('filters tickets by seller: how many each still has not activated', async () => {
+    const kofi = await seller('Kofi');
+    const ama = await seller('Ama');
+    const base = { organizationId: org._id, admin, routerId: router._id, packageId: plan._id };
+    const k = await issueAtRouter({ ...base, sellerId: kofi._id, quantity: 4 });
+    await issueAtRouter({ ...base, sellerId: ama._id, quantity: 2 });
+    await HotspotVoucher.updateOne({ _id: k.codes[0]._id }, { usedAt: new Date() });
+    await returnTickets({ organizationId: org._id, admin, issueSaleId: k.issue._id, quantity: 1 });
+
+    const holdings = await sellerCodeHoldings(org._id);
+    expect(holdings.map((h) => [h.sellerName, h.unusedQty])).toEqual([
+      ['Ama', 2],
+      ['Kofi', 2],
+    ]);
+
+    const statsFor = async (f) => ticketStats(buildTicketFilter({ base: { organizationId: org._id }, type: 'ticket', ...f }));
+    const kofiIds = await issueIdsForSellerKey(org._id, `s:${kofi._id}`);
+    expect(await statsFor({ issueSaleIds: kofiIds })).toMatchObject({ unused: 2, total: 3 });
+    expect(await statsFor({ issueSaleIds: await issueIdsForSellerKey(org._id, `s:${ama._id}`) })).toMatchObject({ unused: 2 });
+    /* 10 made, 6 handed out, 1 came back. */
+    expect(await statsFor({ inStock: true })).toMatchObject({ unused: 5 });
+    expect(await issueIdsForSellerKey(null, `s:${kofi._id}`)).toEqual([]);
   });
 
   it('can hand a seller every code that is ready', async () => {

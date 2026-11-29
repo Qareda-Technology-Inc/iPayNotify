@@ -217,6 +217,61 @@ export function rollupSellers(rows) {
     .sort((a, b) => b.balanceCents - a.balanceCents || a.sellerName.localeCompare(b.sellerName));
 }
 
+/* ---------- Codes held by sellers ---------- */
+
+/** Linked, not-voided issues for one seller key (see sellerKeyOf): the issues whose codes they hold. */
+export async function issueIdsForSellerKey(organizationId, key) {
+  if (!mongoose.isValidObjectId(String(organizationId || ''))) return [];
+  return TicketSale.distinct('_id', {
+    ...sellerQueryFromKey(organizationId, key),
+    kind: 'issued',
+    linked: true,
+    ...notVoided,
+  });
+}
+
+/**
+ * Every seller that was handed real codes, with how many of those codes are still not activated
+ * (unused and not expired). Count-only issues have no codes, so they are left out here.
+ */
+export async function sellerCodeHoldings(organizationId) {
+  if (!mongoose.isValidObjectId(String(organizationId || ''))) return [];
+  const issues = await TicketSale.find({ organizationId: oid(organizationId), kind: 'issued', linked: true, ...notVoided })
+    .select('sellerName sellerPhone siteId ticketSiteSellerId soldAt')
+    .populate('siteId', 'name')
+    .sort({ soldAt: 1 })
+    .lean();
+  if (!issues.length) return [];
+  const now = new Date();
+  const counts = await HotspotVoucher.aggregate([
+    {
+      $match: {
+        issueSaleId: { $in: issues.map((i) => i._id) },
+        usedAt: null,
+        $or: [{ validUntil: null }, { validUntil: { $gt: now } }],
+      },
+    },
+    { $group: { _id: '$issueSaleId', n: { $sum: 1 } } },
+  ]);
+  const byIssue = new Map(counts.map((c) => [String(c._id), c.n]));
+  const by = new Map();
+  for (const i of issues) {
+    const key = sellerKeyOf(i);
+    const cur = by.get(key) || {
+      sellerKey: key,
+      sellerName: i.sellerName,
+      siteName: i.siteId?.name || '',
+      unusedQty: 0,
+    };
+    cur.unusedQty += byIssue.get(String(i._id)) || 0;
+    cur.sellerName = i.sellerName || cur.sellerName;
+    by.set(key, cur);
+  }
+  return [...by.values()].sort(
+    (a, b) => b.unusedQty - a.unusedQty || String(a.sellerName).localeCompare(String(b.sellerName))
+  );
+}
+
 /* ---------- Issue ---------- */
 
 function stockQuery(organizationId, routerId, packageId) {

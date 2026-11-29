@@ -106,6 +106,9 @@ export function TicketsPage() {
   const [status, setStatus] = useState('unused');
   const [filterRouter, setFilterRouter] = useState('');
   const [filterPackage, setFilterPackage] = useState('');
+  /** '' all, 'stock' not given to a seller, else a seller key from /vouchers/sellers. */
+  const [filterSeller, setFilterSeller] = useState('');
+  const [sellers, setSellers] = useState([]);
   const [batch, setBatch] = useState(null);
   const [search, setSearch] = useState('');
   const [query, setQuery] = useState('');
@@ -125,9 +128,10 @@ export function TicketsPage() {
       routerId: filterRouter,
       packageId: filterPackage,
       batch: isUsers ? '' : batch?.id || '',
+      seller: isUsers ? '' : filterSeller,
       q: query,
     }),
-    [isUsers, filterRouter, filterPackage, batch, query]
+    [isUsers, filterRouter, filterPackage, batch, filterSeller, query]
   );
 
   useEffect(() => {
@@ -173,6 +177,19 @@ export function TicketsPage() {
     }
   }, [filters, status, page]);
 
+  const loadSellers = useCallback(async () => {
+    try {
+      const rows = await apiFetch('/api/hotspot/vouchers/sellers');
+      setSellers(Array.isArray(rows) ? rows : []);
+    } catch {
+      setSellers([]);
+    }
+  }, []);
+
+  useEffect(() => {
+    loadSellers();
+  }, [loadSellers]);
+
   const loadBatches = useCallback(async () => {
     try {
       const b = await apiFetch('/api/hotspot/vouchers/batches');
@@ -192,8 +209,9 @@ export function TicketsPage() {
 
   const refreshAll = useCallback(async () => {
     await loadTickets();
+    loadSellers();
     if (view === 'batches') await loadBatches();
-  }, [loadTickets, loadBatches, view]);
+  }, [loadTickets, loadBatches, loadSellers, view]);
 
   function printRows(rows, label) {
     setError('');
@@ -319,6 +337,7 @@ export function TicketsPage() {
     setBatch(b);
     setFilterRouter('');
     setFilterPackage('');
+    setFilterSeller('');
     setSearch('');
     setStatus('');
     setView('tickets');
@@ -348,11 +367,19 @@ export function TicketsPage() {
     });
   }
 
+  const sellerRow = sellers.find((x) => x.sellerKey === filterSeller);
+  const sellerOn = !isUsers && Boolean(filterSeller);
   const statCards = [
     {
       id: 'unused',
-      label: isUsers ? 'Not started' : 'Unused',
-      hint: isUsers ? 'Not logged in on this plan yet' : 'Ready to sell',
+      label: isUsers ? 'Not started' : sellerOn ? 'Not activated' : 'Unused',
+      hint: isUsers
+        ? 'Not logged in on this plan yet'
+        : filterSeller === 'stock'
+          ? 'In stock, not given to a seller'
+          : sellerRow
+            ? `Still with ${sellerRow.sellerName}`
+            : 'Ready to sell',
       value: stats?.unused,
       accent: 'text-emerald-300',
     },
@@ -646,6 +673,23 @@ export function TicketsPage() {
                   </option>
                 ))}
               </select>
+              {!isUsers && (sellers.length > 0 || filterSeller) && (
+                <select
+                  value={filterSeller}
+                  onChange={(e) => setFilterSeller(e.target.value)}
+                  className={smallSelectCls}
+                  aria-label="Filter by seller"
+                >
+                  <option value="">All sellers</option>
+                  <option value="stock">In stock (not with a seller)</option>
+                  {sellers.map((x) => (
+                    <option key={x.sellerKey} value={x.sellerKey}>
+                      {x.sellerName}
+                      {x.siteName ? ` · ${x.siteName}` : ''} — {x.unusedQty} not activated
+                    </option>
+                  ))}
+                </select>
+              )}
               {batch && (
                 <span className="inline-flex items-center gap-1.5 rounded-full border border-indigo-500/40 bg-indigo-500/10 px-3 py-1 text-xs text-indigo-200">
                   Batch: {batch.packageName || 'plan'} · {formatDate(batch.createdAt)}
@@ -684,6 +728,24 @@ export function TicketsPage() {
               )}
             </div>
           </div>
+
+          {sellerOn && (
+            <p className="rounded-lg border border-emerald-500/25 bg-emerald-950/20 px-4 py-2.5 text-sm text-emerald-100">
+              {filterSeller === 'stock' ? (
+                <>
+                  <strong>{stats?.unused ?? '…'}</strong> unused code{stats?.unused === 1 ? '' : 's'} in stock, not
+                  given to any seller
+                </>
+              ) : (
+                <>
+                  <strong>{sellerRow?.sellerName || 'This seller'}</strong> still has{' '}
+                  <strong>{stats?.unused ?? '…'}</strong> code{stats?.unused === 1 ? '' : 's'} not activated
+                  {stats ? ` · ${stats.active ?? 0} in use · ${stats.expired ?? 0} used up` : ''}
+                </>
+              )}
+              {filterPackage || filterRouter ? ' (for the router and plan picked)' : ''}. Pick a plan to see each one.
+            </p>
+          )}
 
           {selected.size > 0 && (
             <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-slate-700 bg-slate-900/80 px-4 py-2.5 text-sm">

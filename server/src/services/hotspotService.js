@@ -796,8 +796,22 @@ function batchClause(batch) {
 /**
  * @param {{ base?: object, status?: string, routerId?: string, packageId?: string, batch?: string, q?: string, now?: Date }} f
  */
-export function buildTicketFilter({ base = {}, status, routerId, packageId, batch, q, type, now = new Date() } = {}) {
+export function buildTicketFilter({
+  base = {},
+  status,
+  routerId,
+  packageId,
+  batch,
+  q,
+  type,
+  issueSaleIds,
+  inStock = false,
+  now = new Date(),
+} = {}) {
   const and = [base];
+  /* Seller filter: codes handed out on these issues, or codes not handed to any seller. */
+  if (Array.isArray(issueSaleIds)) and.push({ issueSaleId: { $in: issueSaleIds } });
+  else if (inStock) and.push({ issueSaleId: null, source: { $nin: ['online', 'user'] } });
   /* `user` = named hotspot users only; `ticket` = everything else. */
   if (type === 'user') and.push({ source: 'user' });
   else if (type === 'ticket') and.push({ source: { $ne: 'user' } });
