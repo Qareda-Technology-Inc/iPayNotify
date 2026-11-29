@@ -691,3 +691,41 @@ export async function resetHotspotUserCounters(api, name) {
   if (!row?.['.id']) throw new Error('User not found on the router');
   await api.write(['/ip/hotspot/user/reset-counters', `=.id=${row['.id']}`]);
 }
+
+/**
+ * One RouterOS script line that removes many hotspot users by name (plus any session and MAC cookie).
+ * Ends with `QFDONE` so the caller knows the whole chunk ran.
+ */
+export function buildHotspotUsersRemoveScript(names) {
+  const list = names.map((n) => rosFindLit(n)).join(';');
+  return (
+    `:foreach n in={${list}} do={` +
+    '/ip hotspot active remove [find where user=$n]; ' +
+    '/ip hotspot user remove [find where name=$n]; ' +
+    '/ip hotspot cookie remove [find where user=$n]}; ' +
+    ':put "QFDONE"'
+  );
+}
+
+/**
+ * Remove many hotspot users in a few round trips. Falls back to one call per user when the router
+ * has no CLI or a chunk does not run to the end. Throws when the router cannot be used at all.
+ */
+export async function removeHotspotUsersBulk(api, names, { chunkSize = 100 } = {}) {
+  const list = [...new Set(names.map((n) => String(n || '').trim()).filter(Boolean))];
+  for (let i = 0; i < list.length; i += chunkSize) {
+    const chunk = list.slice(i, i + chunkSize);
+    let ok = false;
+    if (typeof api?.execCli === 'function') {
+      try {
+        ok = String((await api.execCli(buildHotspotUsersRemoveScript(chunk))) || '').includes('QFDONE');
+      } catch (e) {
+        console.warn('[hotspot] bulk remove chunk failed, falling back per user:', String(e?.message || e).slice(0, 200));
+      }
+    }
+    if (!ok) {
+      for (const name of chunk) await disconnectHotspotUser(api, name);
+    }
+  }
+  return list.length;
+}

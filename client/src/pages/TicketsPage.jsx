@@ -5,6 +5,7 @@ import { routerDisplayName } from '../utils/routerDisplayName.js';
 import { downloadVouchersPdf, sheetOptions } from '../utils/exportVouchersPdf.js';
 import { VOUCHER_DESIGNS } from '../portal/designs.js';
 import { RouterTicketSyncModal } from '../components/RouterTicketSyncModal.jsx';
+import { Modal } from '../components/Modal.jsx';
 import {
   AddHotspotUserPanel,
   EditHotspotUserModal,
@@ -102,6 +103,9 @@ export function TicketsPage() {
   const [editUser, setEditUser] = useState(null);
   const [showImport, setShowImport] = useState(false);
   const [showRouterSync, setShowRouterSync] = useState(false);
+  /** "Delete unused" confirm: the counts the server will delete and keep, plus what the admin typed. */
+  const [unusedDelete, setUnusedDelete] = useState(null);
+  const [unusedTyped, setUnusedTyped] = useState('');
 
   const [status, setStatus] = useState('unused');
   const [filterRouter, setFilterRouter] = useState('');
@@ -300,6 +304,66 @@ export function TicketsPage() {
     }
   }
 
+  /** What the current filters cover, in words, for the delete confirmation. */
+  function filterWords() {
+    const parts = [];
+    if (batch) parts.push(`batch ${batch.packageName || ''} of ${formatDate(batch.createdAt)}`.trim());
+    const r = routers.find((x) => String(x._id) === String(filterRouter));
+    if (r) parts.push(routerDisplayName(r));
+    const p = packages.find((x) => String(x._id) === String(filterPackage));
+    if (p) parts.push(p.name);
+    if (filterSeller === 'stock') parts.push('in stock');
+    if (query) parts.push(`codes starting “${query}”`);
+    return parts.length ? parts.join(' · ') : 'all routers and plans';
+  }
+
+  async function startUnusedDelete() {
+    setBusy('delete');
+    setError('');
+    setInfo('');
+    try {
+      const preview = await apiFetch('/api/hotspot/vouchers/bulk-delete', {
+        method: 'POST',
+        body: JSON.stringify({ ...filters, status: 'unused', dryRun: true }),
+      });
+      setUnusedTyped('');
+      setUnusedDelete({ ...preview, scope: filterWords() });
+    } catch (e) {
+      setError(e.message);
+    } finally {
+      setBusy('');
+    }
+  }
+
+  async function confirmUnusedDelete() {
+    const n = unusedDelete?.deletable || 0;
+    setBusy('delete');
+    setError('');
+    try {
+      const r = await apiFetch('/api/hotspot/vouchers/bulk-delete', {
+        method: 'POST',
+        body: JSON.stringify({ ...filters, status: 'unused', confirmCount: n }),
+      });
+      setUnusedDelete(null);
+      setSelected(new Set());
+      if (r.deleted) {
+        setInfo(`Deleted ${r.deleted} unused code${r.deleted === 1 ? '' : 's'} from the system and the router.`);
+      }
+      if (r.keptRouterOffline) {
+        setError(
+          `${r.keptRouterOffline} code${r.keptRouterOffline === 1 ? ' was' : 's were'} not deleted because the router could not be reached` +
+            `${r.routerErrors?.[0]?.routerName ? ` (${r.routerErrors[0].routerName})` : ''}. Try again when it is online.`
+        );
+      }
+      await refreshAll();
+    } catch (e) {
+      setError(e.message);
+      setUnusedDelete(null);
+    } finally {
+      setBusy('');
+    }
+  }
+
   async function syncUsage() {
     setBusy('sync');
     setError('');
@@ -466,6 +530,75 @@ export function TicketsPage() {
           {info}
         </p>
       )}
+
+      <Modal
+        open={Boolean(unusedDelete)}
+        onClose={() => busy !== 'delete' && setUnusedDelete(null)}
+        title="Delete unused codes"
+        subtitle={unusedDelete ? `For ${unusedDelete.scope}` : ''}
+        size="sm"
+      >
+        {unusedDelete && (
+          <div className="space-y-4 text-sm text-slate-300">
+            {unusedDelete.deletable === 0 ? (
+              <p>There are no unused codes here that can be deleted.</p>
+            ) : (
+              <p>
+                <strong className="text-white">{unusedDelete.deletable}</strong> unused code
+                {unusedDelete.deletable === 1 ? '' : 's'} will be deleted here and removed from the router. Printed
+                slips with these codes will stop working. This cannot be undone.
+              </p>
+            )}
+            {(unusedDelete.withSellers > 0 || unusedDelete.boughtOnline > 0) && (
+              <ul className="list-disc space-y-1 pl-5 text-xs text-slate-400">
+                {unusedDelete.withSellers > 0 && (
+                  <li>
+                    {unusedDelete.withSellers} with sellers are kept. Take them back on Collections first if they
+                    should go.
+                  </li>
+                )}
+                {unusedDelete.boughtOnline > 0 && (
+                  <li>{unusedDelete.boughtOnline} bought online by customers are kept.</li>
+                )}
+              </ul>
+            )}
+            {unusedDelete.deletable > 0 && (
+              <label className="block">
+                <span className="mb-1.5 block text-xs text-slate-400">
+                  Type <strong className="text-slate-200">{unusedDelete.deletable}</strong> to confirm
+                </span>
+                <input
+                  value={unusedTyped}
+                  onChange={(e) => setUnusedTyped(e.target.value.trim())}
+                  inputMode="numeric"
+                  autoFocus
+                  className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-slate-100 outline-none focus:border-red-500"
+                />
+              </label>
+            )}
+            <div className="flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setUnusedDelete(null)}
+                disabled={busy === 'delete'}
+                className="rounded-lg border border-slate-600 px-4 py-2 text-sm text-slate-300 hover:bg-slate-800"
+              >
+                Cancel
+              </button>
+              {unusedDelete.deletable > 0 && (
+                <button
+                  type="button"
+                  onClick={confirmUnusedDelete}
+                  disabled={busy === 'delete' || unusedTyped !== String(unusedDelete.deletable)}
+                  className="rounded-lg bg-red-600 px-4 py-2 text-sm font-semibold text-white hover:bg-red-500 disabled:opacity-40"
+                >
+                  {busy === 'delete' ? 'Deleting…' : `Delete ${unusedDelete.deletable}`}
+                </button>
+              )}
+            </div>
+          </div>
+        )}
+      </Modal>
 
       <RouterTicketSyncModal
         open={showRouterSync}
@@ -713,6 +846,18 @@ export function TicketsPage() {
                   className="rounded-lg border border-red-700/50 px-3 py-2 text-xs text-red-200 hover:bg-red-950/40 disabled:opacity-50"
                 >
                   Clear {stats.expired} expired
+                </button>
+              )}
+              {/* A seller's codes are taken back on Collections first, so no bulk delete when one is picked. */}
+              {!isUsers && status === 'unused' && (stats?.unused ?? 0) > 0 && (!filterSeller || filterSeller === 'stock') && (
+                <button
+                  type="button"
+                  disabled={busy === 'delete'}
+                  onClick={startUnusedDelete}
+                  title="Deletes the unused codes matching the router, plan, batch and search filters"
+                  className="rounded-lg border border-red-700/50 px-3 py-2 text-xs text-red-200 hover:bg-red-950/40 disabled:opacity-50"
+                >
+                  Delete unused…
                 </button>
               )}
               {!isUsers && (

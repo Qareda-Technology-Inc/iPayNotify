@@ -967,6 +967,61 @@ export async function deleteTickets(vouchers) {
   return summary;
 }
 
+/** Unused codes that a filter delete may remove: not with a seller, not bought online, not a named user. */
+export const DELETABLE_UNUSED = { issueSaleId: null, source: { $nin: ['online', 'user'] } };
+
+/**
+ * What "Delete unused" would do for a filter (already limited to unused codes): how many it deletes and
+ * how many it keeps because a seller holds them or a customer bought them online.
+ */
+export async function unusedDeletePreview(unusedFilter) {
+  const [deletable, withSellers, boughtOnline] = await Promise.all([
+    HotspotVoucher.countDocuments({ $and: [unusedFilter, DELETABLE_UNUSED] }),
+    HotspotVoucher.countDocuments({ $and: [unusedFilter, { issueSaleId: { $ne: null } }] }),
+    HotspotVoucher.countDocuments({ $and: [unusedFilter, { source: 'online', issueSaleId: null }] }),
+  ]);
+  return { deletable, withSellers, boughtOnline };
+}
+
+export const MAX_UNUSED_DELETE = 5000;
+
+/**
+ * Delete unused codes router first: a router that cannot be reached keeps its codes in the system,
+ * since codes left only on the router would still log in with no record here.
+ */
+export async function deleteUnusedTickets(unusedFilter, { limit = MAX_UNUSED_DELETE } = {}) {
+  const vouchers = await HotspotVoucher.find({ $and: [unusedFilter, DELETABLE_UNUSED] })
+    .select('code routerId issueSaleId usedAt')
+    .limit(limit)
+    .lean();
+  const summary = { deleted: 0, keptRouterOffline: 0, routerErrors: [] };
+  const byRouter = new Map();
+  for (const v of vouchers) {
+    const k = String(v.routerId);
+    if (!byRouter.has(k)) byRouter.set(k, []);
+    byRouter.get(k).push(v);
+  }
+  for (const [rid, list] of byRouter) {
+    const router = await Router.findById(rid);
+    if (router) {
+      try {
+        await withRouterMikrotik(router, (api) => hs.removeHotspotUsersBulk(api, list.map((v) => v.code)));
+      } catch (e) {
+        summary.keptRouterOffline += list.length;
+        summary.routerErrors.push({
+          routerId: rid,
+          routerName: router.comment || router.name || '',
+          message: String(e?.message || e).slice(0, 300),
+        });
+        continue;
+      }
+    }
+    const r = await HotspotVoucher.deleteMany({ _id: { $in: list.map((v) => v._id) }, usedAt: null });
+    summary.deleted += r.deletedCount || 0;
+  }
+  return summary;
+}
+
 /** RouterOS `5h2m`, `1d3h`, or `hh:mm:ss` → seconds. */
 export function parseRosDurationSeconds(value) {
   const str = String(value || '').trim();

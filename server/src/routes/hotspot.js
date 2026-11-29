@@ -4,7 +4,10 @@ import { HotspotVoucher } from '../models/index.js';
 import {
   buildTicketFilter,
   deleteTickets,
+  deleteUnusedTickets,
   generateVouchers,
+  MAX_UNUSED_DELETE,
+  unusedDeletePreview,
   listHotspotServersForRouter,
   listTicketBatches,
   listTickets,
@@ -28,6 +31,7 @@ import { pushCaptivePortalToRouter } from '../services/captivePortalPushService.
 import { asyncHandler } from '../middleware/asyncHandler.js';
 import {
   archiveLinkedUsage,
+  backfillOnlineVouchers,
   issueIdsForSellerKey,
   sellerCodeHoldings,
 } from '../services/ticketLedgerService.js';
@@ -187,6 +191,27 @@ hotspotRouter.post(
       ? req.body.ids.map(String).filter((id) => mongoose.isValidObjectId(id))
       : [];
     let filter;
+    if (!ids.length && req.body?.status === 'unused') {
+      /* Unused codes for the current filter. `dryRun` returns the counts; the real delete must send
+         `confirmCount` equal to what the admin was shown, so a changed filter or new stock is never wiped. */
+      const organizationId = req.organizationId;
+      if (organizationId) await backfillOnlineVouchers(organizationId);
+      const unusedFilter = await ticketFilterFromQuery(req);
+      const preview = await unusedDeletePreview(unusedFilter);
+      if (req.body?.dryRun === true) return res.json(preview);
+      if (Number(req.body?.confirmCount) !== preview.deletable) {
+        return res.status(409).json({
+          error: `The number of unused codes changed (now ${preview.deletable}). Check again and confirm.`,
+          ...preview,
+        });
+      }
+      if (preview.deletable > MAX_UNUSED_DELETE) {
+        return res.status(400).json({
+          error: `That is ${preview.deletable} codes. Delete up to ${MAX_UNUSED_DELETE} at a time — narrow it by router, plan or batch.`,
+        });
+      }
+      return res.json({ ...preview, ...(await deleteUnusedTickets(unusedFilter)) });
+    }
     if (ids.length) {
       filter = { $and: [orgQuery(req.organizationId), { _id: { $in: ids.slice(0, 2000) } }] };
     } else if (req.body?.status === 'expired') {
