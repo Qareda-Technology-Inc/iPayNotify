@@ -9,7 +9,7 @@ import {
   adminRenewPppoeAccount,
 } from '../services/pppoeService.js';
 import { enforceExpiredPppoeAccounts } from '../services/renewalService.js';
-import { grantFreePppoeDays, pushFreeDaysToRouters } from '../services/pppoeFreeDaysService.js';
+import { grantFreePppoeDays, listFreeDayPromos, pushFreeDaysToRouters } from '../services/pppoeFreeDaysService.js';
 import { asyncHandler } from '../middleware/asyncHandler.js';
 import { requireRoles } from '../middleware/requireRoles.js';
 import { logOrgAudit } from '../services/orgAuditService.js';
@@ -119,6 +119,14 @@ pppoeRouter.post(
  * paid-until date moves forward, so it is fair whatever day they normally pay.
  * `dryRun` only counts. The routers are updated in the background after the reply.
  */
+/** Free-days promos given so far (for "SMS only customers who got it"). */
+pppoeRouter.get(
+  '/free-days/promos',
+  asyncHandler(async (req, res) => {
+    res.json(await listFreeDayPromos(req.organizationId));
+  })
+);
+
 pppoeRouter.post(
   '/free-days',
   requireRoles('super_admin', 'org_admin'),

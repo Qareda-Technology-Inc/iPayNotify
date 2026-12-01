@@ -30,6 +30,7 @@ messageTemplatesRouter.get(
         '{{time_window}}',
         '{{note}}',
         '{{paidUntil}}',
+        '{{paid_until}}',
         '{{package}}',
         '{{secret}}',
         '{{renew_code}}',
@@ -62,6 +63,7 @@ function categoryLabel(id) {
     expiry_reminder_1d: 'Expiry reminder (1 day before)',
     expiry_expired: 'Expired (after due date)',
     welcome_new_user: 'New user welcome',
+    promotion: 'Promotion / offer',
     emergency: 'Emergency',
     technical_issue: 'Technical issue',
   };

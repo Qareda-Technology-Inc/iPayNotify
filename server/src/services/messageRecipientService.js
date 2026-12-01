@@ -31,11 +31,23 @@ function mergeCsvField(prev, next) {
   return `${a}, ${b}`;
 }
 
+/** "10 Jan 2027" in Ghana time, short enough for SMS. */
+export function formatSmsDate(d) {
+  const date = d instanceof Date ? d : new Date(d);
+  if (Number.isNaN(date.getTime())) return '';
+  return new Intl.DateTimeFormat('en-GB', {
+    day: 'numeric',
+    month: 'short',
+    year: 'numeric',
+    timeZone: 'Africa/Accra',
+  }).format(date);
+}
+
 /**
- * Attach renewCode / secret from PPPoE lines onto recipient rows (by userId).
- * Multiple lines for one customer are joined with ", ".
+ * Attach renewCode / secret / paid-until / package from PPPoE lines onto recipient rows (by userId).
+ * Multiple lines for one customer are joined with ", ". `paidUntilDate` is the soonest date.
  */
-export async function attachPppoeRenewFields(recipients, { organizationId, routerId } = {}) {
+export async function attachPppoeRenewFields(recipients, { organizationId, routerId, freeGrantKey } = {}) {
   const list = Array.isArray(recipients) ? recipients : [];
   if (!list.length) return list;
   const userIds = [
@@ -43,10 +55,8 @@ export async function attachPppoeRenewFields(recipients, { organizationId, route
   ];
   if (!userIds.length) return list;
 
-  const q = {
-    userId: { $in: userIds },
-    renewCode: { $exists: true, $nin: [null, ''] },
-  };
+  const q = { userId: { $in: userIds } };
+  if (freeGrantKey) q['freeGrants.key'] = String(freeGrantKey);
   if (
     organizationId != null &&
     String(organizationId).trim() &&
@@ -62,25 +72,35 @@ export async function attachPppoeRenewFields(recipients, { organizationId, route
     q.routerId = String(routerId).trim();
   }
 
-  const accounts = await PppoeAccount.find(q).select('userId renewCode secretName').lean();
+  const accounts = await PppoeAccount.find(q)
+    .select('userId renewCode secretName paidUntil packageId')
+    .populate('packageId', 'name')
+    .sort({ paidUntil: 1 })
+    .lean();
   const byUser = new Map();
   for (const acc of accounts) {
     const uid = String(acc.userId);
-    const prev = byUser.get(uid) || { renewCode: '', secret: '' };
+    const prev = byUser.get(uid) || { renewCode: '', secret: '', paidUntil: '', package: '', paidUntilDate: null };
     byUser.set(uid, {
       renewCode: mergeCsvField(prev.renewCode, acc.renewCode),
       secret: mergeCsvField(prev.secret, acc.secretName),
+      paidUntil: mergeCsvField(prev.paidUntil, acc.paidUntil ? formatSmsDate(acc.paidUntil) : ''),
+      package: mergeCsvField(prev.package, acc.packageId?.name),
+      /* Sorted by date, so the first line seen is the soonest. */
+      paidUntilDate: prev.paidUntilDate || acc.paidUntil || null,
     });
   }
 
   for (const r of list) {
     const hit = r.userId ? byUser.get(String(r.userId)) : null;
     if (hit) {
-      r.renewCode = hit.renewCode;
-      r.secret = hit.secret;
+      Object.assign(r, hit);
     } else {
       if (r.renewCode == null) r.renewCode = '';
       if (r.secret == null) r.secret = '';
+      if (r.paidUntil == null) r.paidUntil = '';
+      if (r.package == null) r.package = '';
+      if (r.paidUntilDate === undefined) r.paidUntilDate = null;
     }
   }
   return list;
@@ -93,7 +113,7 @@ export async function attachPppoeRenewFields(recipients, { organizationId, route
  * - Hotspot: users linked to a paid voucher transaction (userId on Transaction), not anonymous codes.
  * Anonymous hotspot buyers (voucher tx without userId) are never included.
  * Each row may include `userId` for filtering / intersection.
- * @param {{ routerId?: string, organizationId?: string }} [options] When `routerId` is a valid ObjectId, PPPoE and hotspot
+ * @param {{ routerId?: string, organizationId?: string, pppoeFreeGrantKey?: string }} [options] When `routerId` is a valid ObjectId, PPPoE and hotspot
  * segments are limited to that router; remote is omitted (not site-scoped). `organizationId` scopes all data to one tenant.
  */
 export async function collectMessageRecipients(audiences, options = {}) {
@@ -145,6 +165,8 @@ export async function collectMessageRecipients(audiences, options = {}) {
   if (pppoe) {
     const q = { userId: { $exists: true, $ne: null } };
     if (routerOid) q.routerId = routerOid;
+    /* Only customers whose line got this free-days promo (e.g. "december-2026-free-month"). */
+    if (options.pppoeFreeGrantKey) q['freeGrants.key'] = String(options.pppoeFreeGrantKey);
     if (orgOid) q.organizationId = orgOid;
     const accounts = await PppoeAccount.find(q)
       .select('userId renewCode secretName')

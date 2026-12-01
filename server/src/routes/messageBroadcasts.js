@@ -83,6 +83,7 @@ messageBroadcastsRouter.post(
       intersectAudiences,
       routerId,
       templateVars,
+      pppoeFreeGrantKey,
     } = req.body;
     const result = await runMessageBroadcast({
       templateId,
@@ -94,6 +95,7 @@ messageBroadcastsRouter.post(
       intersectAudiences,
       routerId,
       templateVars,
+      pppoeFreeGrantKey,
       organizationId: req.organizationId,
     });
     res.status(201).json(result);

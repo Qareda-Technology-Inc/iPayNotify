@@ -9,6 +9,21 @@ const emptyTemplate = {
   isActive: true,
 };
 
+/** Starter text for a "free month" promo; {{paidUntil}} is each customer's own new renewal date. */
+const PROMO_EXAMPLE = {
+  name: 'December free month',
+  category: 'promotion',
+  body:
+    '{{brand}}: Merry Christmas {{name}}! December internet is on us. You are now paid until {{paidUntil}}. Renew ID: {{renew_code}}. Thank you!',
+  description: 'Send after Give free days on the PPPoE page.',
+  isActive: true,
+};
+
+function formatRenewDate(iso) {
+  if (!iso) return '—';
+  return new Date(iso).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' });
+}
+
 /** @typedef {'audiences' | 'users' | 'phones'} RecipientScope */
 
 export function MessagesPage() {
@@ -31,6 +46,9 @@ export function MessagesPage() {
   const [audPppoe, setAudPppoe] = useState(true);
   const [audRemote, setAudRemote] = useState(false);
   const [audHotspot, setAudHotspot] = useState(false);
+  /** PPPoE segment: only customers who got this free-days promo ('' = every PPPoE customer). */
+  const [promoKey, setPromoKey] = useState('');
+  const [promos, setPromos] = useState([]);
   const [canRemoteAudience, setCanRemoteAudience] = useState(false);
   /** @type {[RecipientScope, import('react').Dispatch<import('react').SetStateAction<RecipientScope>>]} */
   const [recipientScope, setRecipientScope] = useState(/** @type {RecipientScope} */ ('audiences'));
@@ -75,6 +93,9 @@ export function MessagesPage() {
 
   useEffect(() => {
     load();
+    apiFetch('/api/pppoe/free-days/promos')
+      .then((p) => setPromos(Array.isArray(p) ? p : []))
+      .catch(() => setPromos([]));
     apiFetch('/api/auth/me')
       .then((m) => {
         const allowed =
@@ -217,7 +238,10 @@ export function MessagesPage() {
       }
     }
 
-    const sitePayload = siteId ? { routerId: siteId } : {};
+    const sitePayload = {
+      ...(siteId ? { routerId: siteId } : {}),
+      ...(audiences.pppoe && promoKey ? { pppoeFreeGrantKey: promoKey } : {}),
+    };
 
     if (recipientScope === 'users') {
       const userIds = Object.keys(selectedUserIds).filter((id) => selectedUserIds[id]);
@@ -247,6 +271,15 @@ export function MessagesPage() {
       return { error: 'Select at least one audience segment, or switch to specific customers / phones.' };
     }
     return { audiences, ...sitePayload };
+  }
+
+  function pickPromo(key) {
+    setPromoKey(key);
+    if (key) {
+      /* A promo SMS is for the customers who got the promo only. */
+      setAudRemote(false);
+      setAudHotspot(false);
+    }
   }
 
   async function dryRun() {
@@ -376,7 +409,10 @@ export function MessagesPage() {
           (see <code className="text-slate-500">EXPIRY_REMINDER_DAYS</code>,{' '}
           <code className="text-slate-500">EXPIRY_REMINDER_SMS_CRON</code>). Template placeholders include{' '}
           <code className="text-slate-400">{'{{brand}} {{name}} {{paidUntil}} {{package}} {{secret}} {{renew_code}} {{renew_url}} {{service_type}}'}</code>
-          . Broadcasts personalize <code className="text-slate-400">{'{{renew_code}}'}</code> per PPPoE customer.
+          . Broadcasts fill in <code className="text-slate-400">{'{{renew_code}}'}</code>,{' '}
+          <code className="text-slate-400">{'{{paidUntil}}'}</code> (next renewal date),{' '}
+          <code className="text-slate-400">{'{{package}}'}</code> and{' '}
+          <code className="text-slate-400">{'{{days_left}}'}</code> per PPPoE customer.
           Remote-only and manual phone lists cannot be combined with a site filter. Anonymous hotspot buyers (no user
           account) are never in segment lists.
         </p>
@@ -720,6 +756,23 @@ export function MessagesPage() {
                   </span>
                 </span>
               </label>
+              {audPppoe && promos.length > 0 && recipientScope !== 'phones' && (
+                <label className="ml-6 block text-xs text-slate-400">
+                  Which PPPoE customers
+                  <select
+                    value={promoKey}
+                    onChange={(e) => pickPromo(e.target.value)}
+                    className="mt-1 block w-full max-w-md rounded-lg border border-slate-700 bg-slate-950 px-2 py-1.5 text-sm text-slate-200"
+                  >
+                    <option value="">All PPPoE customers</option>
+                    {promos.map((p) => (
+                      <option key={p.key} value={p.key}>
+                        Only those who got “{p.label}” ({p.customers})
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              )}
               {canRemoteAudience ? (
                 <label className="flex items-start gap-2">
                   <input
@@ -790,6 +843,39 @@ export function MessagesPage() {
                         </li>
                       ))}
                     </ul>
+                  )}
+                  {sendResult.recipients?.length > 0 && (
+                    <div className="mt-4">
+                      <p className="text-xs font-medium uppercase tracking-wide text-slate-500">
+                        Who gets it · next renewal date, soonest first
+                        {sendResult.recipients.length < sendResult.recipientCount &&
+                          ` (first ${sendResult.recipients.length})`}
+                      </p>
+                      <div className="mt-2 max-h-80 overflow-auto rounded-lg border border-slate-800">
+                        <table className="w-full text-left text-xs">
+                          <thead className="sticky top-0 bg-slate-900 text-slate-500">
+                            <tr>
+                              <th className="px-3 py-2 font-medium">Customer</th>
+                              <th className="px-3 py-2 font-medium">Phone</th>
+                              <th className="px-3 py-2 font-medium">PPPoE</th>
+                              <th className="px-3 py-2 font-medium">Plan</th>
+                              <th className="px-3 py-2 font-medium">Next renewal</th>
+                            </tr>
+                          </thead>
+                          <tbody className="divide-y divide-slate-800">
+                            {sendResult.recipients.map((r) => (
+                              <tr key={r.phone}>
+                                <td className="px-3 py-1.5 text-slate-200">{r.name || '—'}</td>
+                                <td className="px-3 py-1.5 font-mono text-slate-400">{r.phone}</td>
+                                <td className="px-3 py-1.5 text-slate-400">{r.secret || '—'}</td>
+                                <td className="px-3 py-1.5 text-slate-400">{r.package || '—'}</td>
+                                <td className="px-3 py-1.5 text-slate-200">{formatRenewDate(r.paidUntil)}</td>
+                              </tr>
+                            ))}
+                          </tbody>
+                        </table>
+                      </div>
+                    </div>
                   )}
                 </>
               ) : (
@@ -873,7 +959,16 @@ export function MessagesPage() {
       </section>
 
       <section className="rounded-2xl border border-slate-800 bg-slate-900/40 p-6">
-        <h2 className="text-lg font-medium text-white">New template</h2>
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <h2 className="text-lg font-medium text-white">New template</h2>
+          <button
+            type="button"
+            onClick={() => setForm({ ...PROMO_EXAMPLE })}
+            className="rounded-lg border border-emerald-600/50 bg-emerald-950/30 px-3 py-1.5 text-xs font-medium text-emerald-100 hover:bg-emerald-950/50"
+          >
+            Start from December promo example
+          </button>
+        </div>
         <form onSubmit={createTemplate} className="mt-4 grid max-w-3xl gap-4 sm:grid-cols-2">
           <label className="block text-sm text-slate-300 sm:col-span-2">
             Name

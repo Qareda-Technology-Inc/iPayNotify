@@ -13,6 +13,8 @@ export const MESSAGE_TEMPLATE_CATEGORIES = [
   /** Post-expiry: service already past due */
   'expiry_expired',
   'welcome_new_user',
+  /** Offers such as a free December */
+  'promotion',
   'emergency',
   'technical_issue',
 ];

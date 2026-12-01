@@ -150,3 +150,24 @@ export async function pushFreeDaysToRouters({ grantedIds = [], reenabledIds = []
   await run(reenabledIds, false);
   return result;
 }
+
+/** Promos given so far in this organisation, newest first: [{ key, label, days, customers, lastGivenAt }]. */
+export async function listFreeDayPromos(organizationId) {
+  if (!organizationId || !mongoose.isValidObjectId(String(organizationId))) return [];
+  const rows = await PppoeAccount.aggregate([
+    { $match: { organizationId: new mongoose.Types.ObjectId(String(organizationId)), 'freeGrants.0': { $exists: true } } },
+    { $unwind: '$freeGrants' },
+    {
+      $group: {
+        _id: '$freeGrants.key',
+        label: { $last: '$freeGrants.label' },
+        days: { $max: '$freeGrants.days' },
+        customers: { $sum: 1 },
+        lastGivenAt: { $max: '$freeGrants.grantedAt' },
+      },
+    },
+    { $sort: { lastGivenAt: -1 } },
+    { $limit: 50 },
+  ]);
+  return rows.map((r) => ({ key: r._id, label: r.label || r._id, days: r.days, customers: r.customers, lastGivenAt: r.lastGivenAt }));
+}

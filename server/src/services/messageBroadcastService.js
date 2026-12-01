@@ -21,14 +21,40 @@ import { logOrgAudit } from './orgAuditService.js';
 const MAX_ERROR_ROWS = 40;
 
 /** Per-recipient placeholders for broadcast SMS (renew ID, PPP secret, etc.). */
-function recipientTemplateVars(r) {
+function recipientTemplateVars(r, now = new Date()) {
+  const until = r?.paidUntilDate ? new Date(r.paidUntilDate) : null;
+  const daysLeft = until ? Math.max(0, Math.ceil((until.getTime() - now.getTime()) / 86400000)) : '';
   return {
     name: r?.name || '',
     phone: r?.phone || '',
     secret: r?.secret || '',
     renew_code: r?.renewCode || '',
     renew_url: publicRenewUrl(r?.renewCode),
+    /* Next renewal date of the customer's PPPoE line(s), e.g. "10 Jan 2027". */
+    paidUntil: r?.paidUntil || '',
+    paid_until: r?.paidUntil || '',
+    package: r?.package || '',
+    days_left: daysLeft === '' ? '' : String(daysLeft),
   };
+}
+
+/** Admin preview: every recipient with their next renewal date, soonest first. */
+const MAX_PREVIEW_ROWS = 2000;
+function recipientPreviewRows(recipients) {
+  return [...recipients]
+    .sort((a, b) => {
+      const x = a.paidUntilDate ? new Date(a.paidUntilDate).getTime() : Infinity;
+      const y = b.paidUntilDate ? new Date(b.paidUntilDate).getTime() : Infinity;
+      return x - y || String(a.name || '').localeCompare(String(b.name || ''));
+    })
+    .slice(0, MAX_PREVIEW_ROWS)
+    .map((r) => ({
+      name: r.name || '',
+      phone: r.phone,
+      secret: r.secret || '',
+      package: r.package || '',
+      paidUntil: r.paidUntilDate ? new Date(r.paidUntilDate).toISOString() : null,
+    }));
 }
 
 /** Allow send-time placeholders (e.g. {{date}}, {{time_window}}). brand/name are always set by the server. */
@@ -62,6 +88,7 @@ export function sanitizeBroadcastTemplateVars(raw) {
  *   routerId?: string,
  *   organizationId: string,
  *   templateVars?: Record<string, string>,
+ *   pppoeFreeGrantKey?: string, // PPPoE segment: only customers who got this free-days promo
  * }} opts
  */
 export async function runMessageBroadcast(opts) {
@@ -76,7 +103,9 @@ export async function runMessageBroadcast(opts) {
     routerId: routerIdOpt,
     organizationId: organizationIdOpt,
     templateVars: templateVarsRaw,
+    pppoeFreeGrantKey: grantKeyRaw,
   } = opts;
+  const pppoeFreeGrantKey = /^[a-z0-9-]{1,80}$/.test(String(grantKeyRaw || '')) ? String(grantKeyRaw) : '';
 
   const extraVars = sanitizeBroadcastTemplateVars(templateVarsRaw);
 
@@ -153,6 +182,7 @@ export async function runMessageBroadcast(opts) {
   }
   const collectOpts = {
     organizationId: tenantOrg,
+    ...(pppoeFreeGrantKey ? { pppoeFreeGrantKey } : {}),
     ...(routerIdValid ? { routerId: routerIdRaw } : {}),
   };
   const branding = await resolveSmsBranding(
@@ -233,6 +263,7 @@ export async function runMessageBroadcast(opts) {
   /** Personalize {{renew_code}} / {{secret}} from linked PPPoE lines (segments, picks, or mixed). */
   recipients = await attachPppoeRenewFields(recipients, {
     organizationId: tenantOrg,
+    freeGrantKey: pppoeFreeGrantKey || undefined,
     routerId: routerIdValid ? routerIdRaw : undefined,
   });
 
@@ -301,6 +332,7 @@ export async function runMessageBroadcast(opts) {
       dryRun: true,
       recipientCount: recipients.length,
       samples,
+      recipients: recipientPreviewRows(recipients),
       logId: doc._id,
       routerId: routerIdValid ? routerIdRaw : undefined,
       smsBrandUsed: routerIdValid ? branding.brandName : undefined,
