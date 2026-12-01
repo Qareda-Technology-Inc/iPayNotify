@@ -44,7 +44,7 @@ function desiredRouterState(account) {
  * Disconnect `/ppp/active` when the secret row changes, or when billing is expired but the
  * row already matched the expired profile (RouterOS would otherwise keep the old pool/IP until reboot).
  */
-function shouldDisconnectPppActive(prevSecretRow, desired, account) {
+function shouldDisconnectPppActive(prevSecretRow, desired, account, { ignoreComment = false } = {}) {
   const prevProfile = String(prevSecretRow?.profile ?? '').trim();
   const nextProfile = String(desired.profile ?? '').trim();
   const prevComment = String(prevSecretRow?.comment ?? '').trim();
@@ -53,7 +53,7 @@ function shouldDisconnectPppActive(prevSecretRow, desired, account) {
   const nextDisabled = Boolean(desired.disabled);
   const needsSessionReset =
     prevProfile !== nextProfile ||
-    prevComment !== nextComment ||
+    (!ignoreComment && prevComment !== nextComment) ||
     prevDisabled !== nextDisabled;
   const expiredProfileNorm = String(account.expiredProfile ?? '').trim();
   const stuckExpiredLiveSession =
@@ -64,7 +64,13 @@ function shouldDisconnectPppActive(prevSecretRow, desired, account) {
   return needsSessionReset || stuckExpiredLiveSession;
 }
 
-export async function syncPppoeAccountToRouter(account) {
+/**
+ * @param {object} account
+ * @param {{ keepSessionOnDateChange?: boolean }} [opts] When true, a change to the expiry comment alone
+ *   does not drop the customer's live session (profile or enable changes still do).
+ */
+export async function syncPppoeAccountToRouter(account, { keepSessionOnDateChange = false } = {}) {
+  const kickOpts = { ignoreComment: keepSessionOnDateChange };
   const router = await resolveRouter(account.routerId);
   const desired = desiredRouterState(account);
   const { comment, profile, disabled } = desired;
@@ -73,7 +79,7 @@ export async function syncPppoeAccountToRouter(account) {
     const existing = await ppp.findPppSecretByName(api, account.secretName);
     if (existing) {
       const rowId = existing['.id'] ?? existing.numbers;
-      const kickActive = shouldDisconnectPppActive(existing, desired, account);
+      const kickActive = shouldDisconnectPppActive(existing, desired, account, kickOpts);
 
       await ppp.setPppSecret(
         api,
@@ -119,7 +125,7 @@ export async function syncPppoeAccountToRouter(account) {
         throw err;
       }
       const rowId = created['.id'] ?? created.numbers;
-      const kickActive = shouldDisconnectPppActive(created, desired, account);
+      const kickActive = shouldDisconnectPppActive(created, desired, account, kickOpts);
       await ppp.setPppSecret(
         api,
         rowId,

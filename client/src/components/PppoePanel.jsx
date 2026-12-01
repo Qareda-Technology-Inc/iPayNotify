@@ -1,6 +1,7 @@
 import { useEffect, useState, useMemo } from 'react';
 import { apiFetch } from '../api.js';
 import { routerDisplayName } from '../utils/routerDisplayName.js';
+import { PppoeFreeDaysModal, useCanGiveFreeDays } from './PppoeFreeDaysModal.jsx';
 import {
   formatRemainingFromPaidUntil,
   remainingMsUntil,
@@ -123,6 +124,8 @@ export function PppoePanel() {
   const [pingMessage, setPingMessage] = useState('');
   const [enforceExpiryBusy, setEnforceExpiryBusy] = useState(false);
   const [expirySyncSummary, setExpirySyncSummary] = useState('');
+  const [showFreeDays, setShowFreeDays] = useState(false);
+  const canGiveFreeDays = useCanGiveFreeDays();
   /** @type {[PppoeFilter, import('react').Dispatch<import('react').SetStateAction<PppoeFilter>>]} */
   const [statusFilter, setStatusFilter] = useState(/** @type {PppoeFilter} */ ('all'));
   const [tableSearch, setTableSearch] = useState('');
@@ -533,6 +536,16 @@ export function PppoePanel() {
           >
             {enforceExpiryBusy ? 'Syncing routers…' : 'Sync expired to routers'}
           </button>
+          {canGiveFreeDays && (
+            <button
+              type="button"
+              title="Give every PPPoE customer free days, e.g. a free December"
+              onClick={() => setShowFreeDays(true)}
+              className="inline-flex items-center gap-2 rounded-xl border border-emerald-600/50 bg-emerald-950/30 px-4 py-2.5 text-sm font-medium text-emerald-100 transition hover:border-emerald-500/60 hover:bg-emerald-950/50"
+            >
+              Give free days
+            </button>
+          )}
           <button
             type="button"
             onClick={() => {
@@ -546,6 +559,12 @@ export function PppoePanel() {
           </button>
         </div>
       </div>
+
+      <PppoeFreeDaysModal
+        open={showFreeDays}
+        onClose={() => setShowFreeDays(false)}
+        onDone={() => loadAll().catch(() => {})}
+      />
 
       {error && (
         <div

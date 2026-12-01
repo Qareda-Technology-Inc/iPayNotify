@@ -9,6 +9,7 @@ import {
   adminRenewPppoeAccount,
 } from '../services/pppoeService.js';
 import { enforceExpiredPppoeAccounts } from '../services/renewalService.js';
+import { grantFreePppoeDays, pushFreeDaysToRouters } from '../services/pppoeFreeDaysService.js';
 import { asyncHandler } from '../middleware/asyncHandler.js';
 import { requireRoles } from '../middleware/requireRoles.js';
 import { logOrgAudit } from '../services/orgAuditService.js';
@@ -110,6 +111,49 @@ pppoeRouter.post(
       meta: summary && typeof summary === 'object' ? summary : {},
     });
     res.json(summary);
+  })
+);
+
+/**
+ * Give every PPPoE customer free days at once (e.g. "December free"). Each customer's own
+ * paid-until date moves forward, so it is fair whatever day they normally pay.
+ * `dryRun` only counts. The routers are updated in the background after the reply.
+ */
+pppoeRouter.post(
+  '/free-days',
+  requireRoles('super_admin', 'org_admin'),
+  asyncHandler(async (req, res) => {
+    const input = {
+      organizationId: req.organizationId,
+      days: req.body?.days,
+      label: req.body?.label,
+      includeExpiredWithinDays: req.body?.includeExpiredWithinDays,
+      actorEmail: req.admin?.email,
+    };
+    if (req.body?.dryRun) {
+      return res.json(await grantFreePppoeDays(input, { dryRun: true }));
+    }
+    const out = await grantFreePppoeDays(input);
+    const { grantedIds, reenabledIds, ...counts } = out;
+    void logOrgAudit({
+      organizationId: req.organizationId,
+      actorEmail: req.admin?.email,
+      action: 'pppoe.free_days',
+      meta: counts,
+    });
+    if (grantedIds.length || reenabledIds.length) {
+      void pushFreeDaysToRouters({ grantedIds, reenabledIds })
+        .then((r) =>
+          logOrgAudit({
+            organizationId: req.organizationId,
+            actorEmail: req.admin?.email,
+            action: 'pppoe.free_days_router_sync',
+            meta: { key: counts.key, ...r },
+          })
+        )
+        .catch((e) => console.error('[pppoe] free days router sync:', e?.message || e));
+    }
+    res.json(counts);
   })
 );
 

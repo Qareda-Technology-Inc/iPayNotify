@@ -26,6 +26,21 @@ const pppoeAccountSchema = new mongoose.Schema(
     disabled: { type: Boolean, default: false },
     mikrotikInternalId: { type: String },
     lastSyncedAt: { type: Date },
+    /** Free time given to everyone at once (e.g. a December promo). `key` stops the same gift twice. */
+    freeGrants: {
+      type: [
+        {
+          _id: false,
+          key: { type: String, required: true },
+          label: { type: String },
+          days: { type: Number, required: true },
+          previousPaidUntil: { type: Date },
+          grantedAt: { type: Date, default: Date.now },
+          by: { type: String },
+        },
+      ],
+      default: [],
+    },
   },
   { timestamps: true }
 );
