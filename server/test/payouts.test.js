@@ -9,7 +9,12 @@ vi.mock('../src/services/withdrawalNotifyService.js', () => ({
 
 import { config } from '../src/config.js';
 import { OrgLedgerEntry, Organization, WithdrawalRequest } from '../src/models/index.js';
-import { appendLedgerEntry, getOrgAvailableBalanceCents, requestWithdrawal } from '../src/services/orgWalletService.js';
+import {
+  appendLedgerEntry,
+  getOrgAvailableBalanceCents,
+  markWithdrawalPaid,
+  requestWithdrawal,
+} from '../src/services/orgWalletService.js';
 import { updatePayoutSettings } from '../src/services/platformSettingsService.js';
 import {
   processNewWithdrawal,
@@ -105,6 +110,18 @@ describe('automatic vendor payouts', () => {
     expect(out).toMatchObject({ status: 'pending', holdReason: 'Automatic payouts are turned off' });
     expect(calls).toHaveLength(0);
     expect(alerts.at(-1)).toEqual({ amountCents: 1_000, reason: 'Automatic payouts are turned off' });
+  });
+
+  it('while payouts are off (e.g. on Hubtel), an admin pays by hand and marks it paid once', async () => {
+    await updatePayoutSettings({ autoEnabled: false });
+    const org = await orgWithBalance(100_000);
+    const { doc, out } = await ask(org, 30_000);
+    expect(out.status).toBe('pending');
+    const first = await markWithdrawalPaid(doc._id, { processNote: 'Sent from Hubtel MoMo' });
+    expect(first.withdrawal).toMatchObject({ status: 'paid', payoutMethod: 'manual', processNote: 'Sent from Hubtel MoMo' });
+    expect(await markWithdrawalPaid(doc._id)).toMatchObject({ duplicate: true });
+    expect(await getOrgAvailableBalanceCents(org._id)).toBe(70_000);
+    expect(calls).toHaveLength(0);
   });
 
   it('waits for approval above the single-payout limit', async () => {
