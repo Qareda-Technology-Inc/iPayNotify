@@ -107,10 +107,9 @@ export function AdminShell({ onSignOut }) {
   const adminDisplayName = String(me?.admin?.fullName || '').trim() || adminEmail;
   const adminRole = me?.admin?.role || 'super_admin';
   const isSuper = adminRole === 'super_admin';
-  const modules = me?.modules || { tickets: false, remoteAccess: false, starlink: false };
+  const modules = me?.modules || { tickets: false, remoteAccess: false };
   const showTickets = isSuper || Boolean(modules.tickets);
   const showRemoteAccess = isSuper || Boolean(modules.remoteAccess);
-  const showStarlink = isSuper || Boolean(modules.starlink);
   const organizationName = me?.organizationName || null;
   const platformScope = Boolean(me?.platformScope) || (isSuper && !me?.organizationId);
   const orgBilling = !platformScope ? me?.organizationBilling : null;
@@ -262,16 +261,6 @@ export function AdminShell({ onSignOut }) {
                 Remote access
               </SideLink>
             ) : null}
-            {showStarlink ? (
-              <SideLink
-                to="/users/starlink"
-                badge={counts?.starlinkNotRenewed || undefined}
-                badgeTone="alert"
-                badgeTitle="Kits past their renewal date and not renewed"
-              >
-                Starlink kits
-              </SideLink>
-            ) : null}
           </NavGroup>
           <NavGroup title="Billing">
             <SideLink to="/finance/packages" badge={counts?.packages}>
@@ -329,6 +318,9 @@ export function AdminShell({ onSignOut }) {
                 badgeTitle={`${waitingWithdrawals} withdrawal${waitingWithdrawals === 1 ? '' : 's'} waiting to be paid`}
               >
                 Vendor withdrawals
+              </SideLink>
+              <SideLink to="/super/subscriptions" accent="amber">
+                Subscription reminders
               </SideLink>
               <SideLink to="/super/email-templates" accent="amber">
                 Email &amp; templates

@@ -13,13 +13,7 @@ import {
   reconcilePaymentStatus,
   recordHubtelClientCheckoutEvent,
   submitPaystackOtp,
-  findPppoeForRenewal,
 } from '../services/paymentService.js';
-import {
-  createStarlinkRenewalCheckout,
-  findStarlinkKitForRenew,
-  quoteStarlinkKit,
-} from '../services/starlinkKitService.js';
 import {
   applySitePrices,
   loadPortalPlans,
@@ -169,21 +163,6 @@ publicPortalRouter.get(
   })
 );
 
-/**
- * The renew page serves PPPoE lines and Starlink kits. A renew ID or kit number that belongs to a
- * kit, or a phone that matches only one kit, goes to the kit; anything else is PPPoE as before.
- */
-async function starlinkKitFor({ renewCode, phone, hasCode, hasPhone }) {
-  if (hasCode) return findStarlinkKitForRenew({ renewCode });
-  if (hasPhone) {
-    return findStarlinkKitForRenew({
-      phone,
-      pppoeMatchesForPhone: async () => (await findPppoeForRenewal({ phone })).length,
-    });
-  }
-  return null;
-}
-
 publicPortalRouter.post(
   '/renew/quote',
   limits.renewQuote,
@@ -197,9 +176,6 @@ publicPortalRouter.post(
         error: 'Enter your renew ID, registered phone, or PPPoE username',
       });
     }
-
-    const kit = await starlinkKitFor({ renewCode, phone, hasCode, hasPhone });
-    if (kit) return res.json(quoteStarlinkKit(kit));
 
     let routerId;
     if (hasSecret && !hasCode && !hasPhone) {
@@ -258,17 +234,6 @@ publicPortalRouter.post(
       return res.status(400).json({
         error: 'Enter your renew ID, registered phone, or PPPoE username',
       });
-    }
-
-    const kit = await starlinkKitFor({ renewCode, phone, hasCode, hasPhone });
-    if (kit) {
-      return res.json(
-        await createStarlinkRenewalCheckout(kit, {
-          customerMsisdn: customerMsisdn ? String(customerMsisdn).replace(/\s/g, '') : undefined,
-          customerName,
-          payAgain: req.body?.payAgain === true,
-        })
-      );
     }
 
     let routerId;

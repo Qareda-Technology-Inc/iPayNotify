@@ -328,28 +328,6 @@ export function PayReturnPage() {
     );
   }
 
-  if (status.status === 'paid' && status.kind === 'starlink_renewal') {
-    return (
-      <div className="mx-auto max-w-md px-4 py-16 text-center">
-        <h1 className="text-lg font-semibold text-white">Starlink renewed</h1>
-        <p className="mt-4 text-slate-400">Thank you. Your next renewal date is</p>
-        <p className="mt-2 text-xl text-emerald-400">
-          {status.renewedUntil
-            ? new Date(status.renewedUntil).toLocaleDateString('en-GB', {
-                timeZone: 'Africa/Accra',
-                day: 'numeric',
-                month: 'long',
-                year: 'numeric',
-              })
-            : 'Updated — we will SMS you the date'}
-        </p>
-        <Link to={renewHref} className="mt-8 inline-block text-emerald-400">
-          Done
-        </Link>
-      </div>
-    );
-  }
-
   if (status.status === 'paid' && status.kind === 'org_subscription') {
     return (
       <div className="mx-auto max-w-md px-4 py-16 text-center">

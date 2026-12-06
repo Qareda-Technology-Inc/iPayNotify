@@ -21,4 +21,4 @@ export { TicketSiteSeller } from './TicketSiteSeller.js';
 export { TicketType } from './TicketType.js';
 export { TicketSale } from './TicketSale.js';
 export { WireGuardPeer } from './WireGuardPeer.js';
-export { StarlinkKit } from './StarlinkKit.js';
+export { SubscriptionReminder } from './SubscriptionReminder.js';

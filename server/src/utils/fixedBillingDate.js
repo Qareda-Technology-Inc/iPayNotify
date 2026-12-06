@@ -1,5 +1,5 @@
 /**
- * Fixed monthly billing dates (Starlink style). Dates are whole days at 00:00 UTC,
+ * Fixed monthly billing dates: the renewal day never moves, even when paid late. Dates are whole days at 00:00 UTC,
  * which is also Ghana time (Africa/Accra is UTC+0 all year).
  */
 export const DAY_MS = 86400000;

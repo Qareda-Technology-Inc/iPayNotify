@@ -1,5 +1,5 @@
 import crypto from 'crypto';
-import { PppoeAccount, StarlinkKit } from '../models/index.js';
+import { PppoeAccount } from '../models/index.js';
 
 /** Crockford-ish alphabet — no I/O/0/1 to reduce misreads when SMS'd. */
 const CODE_CHARS = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
@@ -32,9 +32,7 @@ function randomRenewCodeBody(length = 6) {
 export async function allocateUniqueRenewCode() {
   for (let i = 0; i < 30; i++) {
     const code = `QF${randomRenewCodeBody(6)}`;
-    /* PPPoE lines and Starlink kits share one renew page, so an ID is unique across both. */
-    const exists =
-      (await PppoeAccount.exists({ renewCode: code })) || (await StarlinkKit.exists({ renewCode: code }));
+    const exists = await PppoeAccount.exists({ renewCode: code });
     if (!exists) return code;
   }
   throw new Error('Could not allocate unique renew code');

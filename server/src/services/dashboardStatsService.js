@@ -1,6 +1,5 @@
 import mongoose from 'mongoose';
 import {
-  StarlinkKit,
   Organization,
   Router,
   PlanPackage,
@@ -121,7 +120,6 @@ export async function getDashboardSummary(organizationId) {
     salesWeek,
     salesMonth,
     platform,
-    starlinkNotRenewed,
   ] = await Promise.all([
     Router.countDocuments(om),
     PlanPackage.countDocuments(om),
@@ -135,8 +133,6 @@ export async function getDashboardSummary(organizationId) {
     salesSince(weekStart, organizationId),
     salesSince(monthStart, organizationId),
     scoped ? Promise.resolve(null) : getPlatformOverview(),
-    /* Kits whose renewal date has come and that are not renewed yet (in grace or overdue). */
-    StarlinkKit.countDocuments({ ...om, cancelled: { $ne: true }, nextDueDate: { $lte: dayStart } }),
   ]);
 
   return {
@@ -156,7 +152,6 @@ export async function getDashboardSummary(organizationId) {
       pppoeAccounts,
       remoteAccessSubscriptions,
       paymentsPending,
-      starlinkNotRenewed,
     },
     revenueCents: {
       today: salesToday.totalCents,

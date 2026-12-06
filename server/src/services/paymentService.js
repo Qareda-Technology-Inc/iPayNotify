@@ -29,9 +29,8 @@ import { settlePaidTransactionToWallet } from './orgWalletService.js';
 import { sitePlanQuery, sitePriceMap } from './portalContextService.js';
 import { applyOrgBillPayment } from './orgPlatformBillingService.js';
 import { assertNoRecentRenewalForPortal } from './renewalGuardService.js';
-import { fulfillStarlinkRenewalTransaction, notifyStarlinkRenewalPaid } from './starlinkKitService.js';
 
-export function newClientReference() {
+function newClientReference() {
   return `QF-${crypto.randomBytes(12).toString('hex')}`;
 }
 
@@ -79,53 +78,6 @@ function checkoutResponseFromHubtel(tx, session, extras = {}) {
     hubtelConfig: session.config,
     ...extras,
   };
-}
-
-/**
- * Open the Hubtel checkout (or the test draft checkout) for a pending tx that is already saved.
- * Used by payments that are not PPPoE or hotspot, e.g. Starlink kit renewals.
- */
-export async function startHubtelCheckoutForTx(tx, { description, packageName, customerMsisdn, customerName }) {
-  const amountGhs = tx.amountCents / 100;
-  const billing = await resolveOrgBilling(tx.organizationId);
-  if (config.paymentDraftCheckout) {
-    return finalizeDraftCheckout(tx, {
-      amountGhs,
-      amountCents: tx.amountCents,
-      currency: tx.currency,
-      description,
-      packageName,
-      merchantName: billing.merchantDisplayName,
-      customerMsisdn,
-      customerName,
-    });
-  }
-  const session = buildHubtelCheckoutSession({
-    amountGhs,
-    description: `${billing.merchantDisplayName}: ${description}`,
-    customerMsisdn,
-    clientReference: tx.clientReference,
-    hubtel: billing.hubtel,
-    publicAppBaseUrl: publicBase(),
-  });
-  if (!session.ok) {
-    tx.status = 'failed';
-    mergeTxMeta(tx, { hubtelError: session.error });
-    await tx.save();
-    const err = new Error(session.error || 'Could not start payment');
-    err.status = session.status || 502;
-    throw err;
-  }
-  mergeTxMeta(tx, {
-    hubtelCheckout: true,
-    hubtelCallbackUrl: session.config?.callbackUrl || resolveHubtelCallbackUrl(billing.hubtel),
-  });
-  await tx.save();
-  return checkoutResponseFromHubtel(tx, session, {
-    amountCents: tx.amountCents,
-    currency: tx.currency,
-    packageName,
-  });
 }
 
 function populateRenewAccount(q) {
@@ -1255,7 +1207,7 @@ export async function retryPaidFulfillments({ maxAgeHours = 24, limit = 50 } = {
   /* Paid renewals never extended: fulfilment never ran, or crashed after claiming. */
   const staleClaim = new Date(Date.now() - 5 * 60 * 1000).toISOString();
   const unapplied = await Transaction.find({
-    kind: { $in: ['renewal', 'starlink_renewal'] },
+    kind: 'renewal',
     status: 'paid',
     createdAt: { $gte: since },
     updatedAt: { $lte: new Date(Date.now() - 60 * 1000) },
@@ -1293,13 +1245,6 @@ export async function fulfillPaidTransaction(txDoc) {
   if (tx.kind === 'org_subscription') return applyOrgBillPayment(tx);
 
   /** Already fulfilled: still retry SMS / admin email if they never succeeded. */
-  if (tx.meta?.fulfillment === 'done' && tx.kind === 'starlink_renewal') {
-    if (needsPaidNotifications(tx)) {
-      await notifyStarlinkRenewalPaid(tx);
-      await tx.save();
-    }
-    return { ok: true, already: true };
-  }
   if (tx.meta?.fulfillment === 'done') {
     if (needsPaidNotifications(tx)) {
       const notifyCtx = {
@@ -1335,10 +1280,6 @@ export async function fulfillPaidTransaction(txDoc) {
 
   if (tx.kind === 'renewal' && tx.pppoeAccountId) {
     return fulfillRenewalTransaction(tx);
-  }
-
-  if (tx.kind === 'starlink_renewal' && tx.starlinkKitId) {
-    return fulfillStarlinkRenewalTransaction(tx);
   }
 
   if (tx.kind === 'voucher' && tx.packageId && tx.meta?.routerId) {

@@ -4,12 +4,12 @@ import { DashboardHome } from '../pages/DashboardHome.jsx';
 import { PaymentsPage } from '../pages/PaymentsPage.jsx';
 import { WalletPage } from '../pages/WalletPage.jsx';
 import { SuperAdminWithdrawalsPage } from '../pages/SuperAdminWithdrawalsPage.jsx';
+import { SuperAdminSubscriptionsPage } from '../pages/SuperAdminSubscriptionsPage.jsx';
 import { PackagesPage } from '../pages/PackagesPage.jsx';
 import { TicketsPage } from '../pages/TicketsPage.jsx';
 import { TemplatesPage } from '../pages/TemplatesPage.jsx';
 import { PppoePanel } from '../components/PppoePanel.jsx';
 import { RemoteAccessPanel } from '../components/RemoteAccessPanel.jsx';
-import { StarlinkKitsPage } from '../pages/StarlinkKitsPage.jsx';
 import { MessagesPage } from '../pages/MessagesPage.jsx';
 import { RoutersPanel } from '../components/RoutersPanel.jsx';
 import { CustomersPage } from '../pages/CustomersPage.jsx';
@@ -174,14 +174,6 @@ export function Dashboard({ onSignOut }) {
           }
         />
         <Route
-          path="users/starlink"
-          element={
-            <RoleGate allow={['super_admin', 'org_admin', 'org_staff']} module="starlink">
-              <StarlinkKitsPage />
-            </RoleGate>
-          }
-        />
-        <Route
           path="finance/payments"
           element={
             <RoleGate allow={['super_admin', 'org_admin', 'org_staff', 'ticket_manager']}>
@@ -259,6 +251,14 @@ export function Dashboard({ onSignOut }) {
           element={
             <SuperAdminGate>
               <SuperAdminWithdrawalsPage />
+            </SuperAdminGate>
+          }
+        />
+        <Route
+          path="super/subscriptions"
+          element={
+            <SuperAdminGate>
+              <SuperAdminSubscriptionsPage />
             </SuperAdminGate>
           }
         />

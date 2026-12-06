@@ -3,14 +3,14 @@
  * - tickets: tickets org for tenant roles; super_admin always allowed.
  * - remoteAccess: super_admin always, or org roles when module enabled.
  * Relies on `attachOrganization` having set `req.organizationModules` / `req.organizationSlug`.
- * @param {'tickets' | 'remoteAccess' | 'starlink'} moduleKey
+ * @param {'tickets' | 'remoteAccess'} moduleKey
  */
 export function requireOrgModule(moduleKey) {
   return (req, res, next) => {
     const role = req.admin?.role || 'super_admin';
     if (role === 'super_admin') return next();
 
-    const modules = req.organizationModules || { tickets: false, remoteAccess: false, starlink: false };
+    const modules = req.organizationModules || { tickets: false, remoteAccess: false };
 
     if (moduleKey === 'tickets') {
       if (modules.tickets) return next();

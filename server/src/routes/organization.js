@@ -244,7 +244,7 @@ organizationRouter.get(
         return res.json({
           platformScope: true,
           name: 'All organisations',
-          modules: { tickets: true, remoteAccess: true, starlink: true },
+          modules: { tickets: true, remoteAccess: true },
           portalSites: [],
           portal: {
             baseUrl: publicAppBase(),

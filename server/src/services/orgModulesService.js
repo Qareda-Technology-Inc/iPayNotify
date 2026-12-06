@@ -1,7 +1,7 @@
 import { config } from '../config.js';
 
 /** Feature modules — remoteAccess is toggled per org; tickets are fixed to one org. */
-export const ORG_MODULE_KEYS = ['tickets', 'remoteAccess', 'starlink'];
+export const ORG_MODULE_KEYS = ['tickets', 'remoteAccess'];
 
 /** Organisation slug that always has Ticket operations (all roles). */
 export function ticketsOrganizationSlug() {
@@ -19,7 +19,7 @@ export function isTicketsOrganizationSlug(slug) {
 /**
  * @param {unknown} raw
  * @param {string|null|undefined} organizationSlug
- * @returns {{ tickets: boolean, remoteAccess: boolean, starlink: boolean }}
+ * @returns {{ tickets: boolean, remoteAccess: boolean }}
  */
 export function normalizeOrgModules(raw, organizationSlug) {
   const m = raw && typeof raw === 'object' ? raw : {};
@@ -27,7 +27,6 @@ export function normalizeOrgModules(raw, organizationSlug) {
     /** Only Qaretech Innovative (configurable slug) — not a free module toggle. */
     tickets: isTicketsOrganizationSlug(organizationSlug),
     remoteAccess: Boolean(m.remoteAccess),
-    starlink: Boolean(m.starlink),
   };
 }
 
@@ -42,9 +41,6 @@ export function applyModulesPatch(doc, body) {
   if (!doc.modules) doc.modules = {};
   if (body.remoteAccess !== undefined) {
     doc.modules.remoteAccess = Boolean(body.remoteAccess);
-  }
-  if (body.starlink !== undefined) {
-    doc.modules.starlink = Boolean(body.starlink);
   }
   // Keep stored tickets in sync with slug for clarity in DB reads.
   doc.modules.tickets = isTicketsOrganizationSlug(doc.slug);

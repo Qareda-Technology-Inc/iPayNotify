@@ -36,6 +36,13 @@ import {
 import { logOrgAudit } from '../services/orgAuditService.js';
 import { updateOrgTeamMember } from '../services/orgTeamService.js';
 import { wireguardAdminRouter } from './wireguardAdmin.js';
+import {
+  listSubscriptionReminders,
+  createSubscriptionReminder,
+  updateSubscriptionReminder,
+  deleteSubscriptionReminder,
+  markSubscriptionRenewed,
+} from '../services/subscriptionReminderService.js';
 import { applyOrgBillingStatus, sendOrgBillReminder } from '../services/orgPlatformBillingService.js';
 
 /** Apply a super admin's platform billing edit (prices in cents). */
@@ -83,6 +90,13 @@ const router = express.Router();
 router.use(requireAuth);
 router.use(requireSuperAdmin);
 router.use('/wireguard', wireguardAdminRouter);
+
+/* Subscription reminders: the super admin's own list (Starlink, ticket subscriptions…). */
+router.get('/subscriptions', asyncHandler(async (_req, res) => res.json(await listSubscriptionReminders())));
+router.post('/subscriptions', asyncHandler(async (req, res) => res.status(201).json(await createSubscriptionReminder(req.body || {}))));
+router.patch('/subscriptions/:id', asyncHandler(async (req, res) => res.json(await updateSubscriptionReminder(req.params.id, req.body || {}))));
+router.delete('/subscriptions/:id', asyncHandler(async (req, res) => res.json(await deleteSubscriptionReminder(req.params.id))));
+router.post('/subscriptions/:id/renewed', asyncHandler(async (req, res) => res.json(await markSubscriptionRenewed(req.params.id))));
 
 router.get(
   '/organizations',
