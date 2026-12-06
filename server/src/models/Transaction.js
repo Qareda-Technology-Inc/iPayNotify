@@ -11,6 +11,8 @@ const transactionSchema = new mongoose.Schema(
     packageId: { type: mongoose.Schema.Types.ObjectId, ref: 'PlanPackage' },
     pppoeAccountId: { type: mongoose.Schema.Types.ObjectId, ref: 'PppoeAccount' },
     hotspotVoucherId: { type: mongoose.Schema.Types.ObjectId, ref: 'HotspotVoucher' },
+    /** Starlink kit subscription renewed by this payment (kind starlink_renewal). */
+    starlinkKitId: { type: mongoose.Schema.Types.ObjectId, ref: 'StarlinkKit' },
     amountCents: { type: Number, required: true },
     currency: { type: String, default: 'GHS' },
     status: {
@@ -27,8 +29,9 @@ const transactionSchema = new mongoose.Schema(
     kind: {
       type: String,
       /** org_subscription = an organisation paying its platform bill (meta.billedOrganizationId). */
+      /** starlink_renewal = a customer renewing a Starlink kit subscription (starlinkKitId). */
       /** hotspot_user = an admin created or renewed a named hotspot user (meta.voucherId, meta.action). */
-      enum: ['subscription', 'voucher', 'renewal', 'topup', 'org_subscription', 'hotspot_user'],
+      enum: ['subscription', 'voucher', 'renewal', 'topup', 'org_subscription', 'hotspot_user', 'starlink_renewal'],
       required: true,
     },
     /** Platform take-rate applied when settling the org wallet (basis points). */

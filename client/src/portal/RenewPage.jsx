@@ -16,6 +16,59 @@ function DetailRow({ label, children }) {
   );
 }
 
+function kitDate(d) {
+  if (!d) return '';
+  return new Date(d).toLocaleDateString('en-GB', {
+    timeZone: 'Africa/Accra',
+    day: 'numeric',
+    month: 'short',
+    year: 'numeric',
+  });
+}
+
+const NO_PRICE_PPPOE = 'This line has no renewal price. Ask your ISP to link a PPPoE package with a price.';
+const NO_PRICE_KIT = 'This Starlink kit has no renewal price yet. Ask your provider to set it.';
+const noPriceMessage = (q) => (q?.type === 'starlink' ? NO_PRICE_KIT : NO_PRICE_PPPOE);
+
+/** Starlink kit bill: the renewal date is fixed, so paying late does not move the next one. */
+function KitQuote({ quote }) {
+  const statusLine =
+    quote.status === 'grace'
+      ? `Not renewed yet — ${quote.graceDaysLeft} day${quote.graceDaysLeft === 1 ? '' : 's'} left to renew (by ${kitDate(quote.graceEndsAt)})`
+      : quote.status === 'overdue'
+        ? `Overdue — grace ended ${kitDate(quote.graceEndsAt)}`
+        : quote.daysToDue === 0
+          ? 'Due today'
+          : `Due in ${quote.daysToDue} day${quote.daysToDue === 1 ? '' : 's'}`;
+  const tone = quote.status === 'grace' || quote.status === 'overdue' ? 'text-amber-300' : 'text-slate-100';
+  return (
+    <div className="rounded-xl border border-slate-800 bg-slate-900/60 px-4 py-1 text-sm">
+      {quote.renewCode ? (
+        <DetailRow label="Renew ID">
+          <span className="font-mono">{quote.renewCode}</span>
+        </DetailRow>
+      ) : null}
+      <DetailRow label="Starlink kit">
+        <span className="font-mono">{quote.kitNumber}</span>
+      </DetailRow>
+      {quote.customerName ? <DetailRow label="Customer">{quote.customerName}</DetailRow> : null}
+      <DetailRow label="Plan">{quote.planName}</DetailRow>
+      <DetailRow label="Renewal date">{kitDate(quote.nextDueDate)}</DetailRow>
+      <DetailRow label="Status">
+        <span className={tone}>{statusLine}</span>
+      </DetailRow>
+      <DetailRow label="Amount">
+        <span className="text-lg font-semibold text-emerald-400">
+          {(quote.amountCents / 100).toFixed(2)} {quote.currency}
+        </span>
+      </DetailRow>
+      <DetailRow label="Next renewal after pay">
+        <span className="text-emerald-300">{kitDate(quote.nextDueAfterPay)}</span>
+      </DetailRow>
+    </div>
+  );
+}
+
 function estimateNewPaidUntil(paidUntil, durationDays) {
   const days = Number(durationDays);
   if (!Number.isFinite(days) || days <= 0) return null;
@@ -88,7 +141,7 @@ export function RenewPage() {
     publicFetch('/api/public/renew/quote', { method: 'POST', body: JSON.stringify(body) })
       .then((data) => {
         if (data.needsPrice) {
-          setError('This line has no renewal price. Ask your ISP to link a PPPoE package with a price.');
+          setError(noPriceMessage(data));
           return;
         }
         applyQuote(data, body);
@@ -119,9 +172,7 @@ export function RenewPage() {
         body: JSON.stringify(body),
       });
       if (data.needsPrice) {
-        setError(
-          'This line has no renewal price. Ask your ISP to link a PPPoE package with a price.'
-        );
+        setError(noPriceMessage(data));
         return;
       }
       applyQuote(data, body);
@@ -195,7 +246,7 @@ export function RenewPage() {
         ? 'Your PPP login name'
         : 'e.g. QF7K2M9P';
 
-  const previewUntil = quote
+  const previewUntil = quote && quote.type !== 'starlink'
     ? estimateNewPaidUntil(quote.paidUntil, quote.durationDays)
     : null;
 
@@ -311,7 +362,8 @@ export function RenewPage() {
           </label>
           {lookupMode === 'renewCode' && (
             <p className="text-xs text-slate-500">
-              Your renew ID looks like QF7K2M9P — check your reminder SMS or ask your ISP.
+              Your renew ID looks like QF7K2M9P — check your reminder SMS or ask your ISP. Starlink
+              customers can also enter their kit number.
             </p>
           )}
           {lookupMode === 'phone' && (
@@ -336,6 +388,9 @@ export function RenewPage() {
 
       {step === 'review' && quote && (
         <form onSubmit={doCheckout} className="mt-8 space-y-4">
+          {quote.type === 'starlink' ? (
+            <KitQuote quote={quote} />
+          ) : (
           <div className="rounded-xl border border-slate-800 bg-slate-900/60 px-4 py-1 text-sm">
             {quote.renewCode ? (
               <DetailRow label="Renew ID">
@@ -376,6 +431,7 @@ export function RenewPage() {
               </DetailRow>
             ) : null}
           </div>
+          )}
 
           <label className="block text-sm">
             <span className="text-slate-300">MoMo number to pay with</span>

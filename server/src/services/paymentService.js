@@ -29,8 +29,9 @@ import { settlePaidTransactionToWallet } from './orgWalletService.js';
 import { sitePlanQuery, sitePriceMap } from './portalContextService.js';
 import { applyOrgBillPayment } from './orgPlatformBillingService.js';
 import { assertNoRecentRenewalForPortal } from './renewalGuardService.js';
+import { fulfillStarlinkRenewalTransaction, notifyStarlinkRenewalPaid } from './starlinkKitService.js';
 
-function newClientReference() {
+export function newClientReference() {
   return `QF-${crypto.randomBytes(12).toString('hex')}`;
 }
 
@@ -78,6 +79,53 @@ function checkoutResponseFromHubtel(tx, session, extras = {}) {
     hubtelConfig: session.config,
     ...extras,
   };
+}
+
+/**
+ * Open the Hubtel checkout (or the test draft checkout) for a pending tx that is already saved.
+ * Used by payments that are not PPPoE or hotspot, e.g. Starlink kit renewals.
+ */
+export async function startHubtelCheckoutForTx(tx, { description, packageName, customerMsisdn, customerName }) {
+  const amountGhs = tx.amountCents / 100;
+  const billing = await resolveOrgBilling(tx.organizationId);
+  if (config.paymentDraftCheckout) {
+    return finalizeDraftCheckout(tx, {
+      amountGhs,
+      amountCents: tx.amountCents,
+      currency: tx.currency,
+      description,
+      packageName,
+      merchantName: billing.merchantDisplayName,
+      customerMsisdn,
+      customerName,
+    });
+  }
+  const session = buildHubtelCheckoutSession({
+    amountGhs,
+    description: `${billing.merchantDisplayName}: ${description}`,
+    customerMsisdn,
+    clientReference: tx.clientReference,
+    hubtel: billing.hubtel,
+    publicAppBaseUrl: publicBase(),
+  });
+  if (!session.ok) {
+    tx.status = 'failed';
+    mergeTxMeta(tx, { hubtelError: session.error });
+    await tx.save();
+    const err = new Error(session.error || 'Could not start payment');
+    err.status = session.status || 502;
+    throw err;
+  }
+  mergeTxMeta(tx, {
+    hubtelCheckout: true,
+    hubtelCallbackUrl: session.config?.callbackUrl || resolveHubtelCallbackUrl(billing.hubtel),
+  });
+  await tx.save();
+  return checkoutResponseFromHubtel(tx, session, {
+    amountCents: tx.amountCents,
+    currency: tx.currency,
+    packageName,
+  });
 }
 
 function populateRenewAccount(q) {
@@ -1207,7 +1255,7 @@ export async function retryPaidFulfillments({ maxAgeHours = 24, limit = 50 } = {
   /* Paid renewals never extended: fulfilment never ran, or crashed after claiming. */
   const staleClaim = new Date(Date.now() - 5 * 60 * 1000).toISOString();
   const unapplied = await Transaction.find({
-    kind: 'renewal',
+    kind: { $in: ['renewal', 'starlink_renewal'] },
     status: 'paid',
     createdAt: { $gte: since },
     updatedAt: { $lte: new Date(Date.now() - 60 * 1000) },
@@ -1245,6 +1293,13 @@ export async function fulfillPaidTransaction(txDoc) {
   if (tx.kind === 'org_subscription') return applyOrgBillPayment(tx);
 
   /** Already fulfilled: still retry SMS / admin email if they never succeeded. */
+  if (tx.meta?.fulfillment === 'done' && tx.kind === 'starlink_renewal') {
+    if (needsPaidNotifications(tx)) {
+      await notifyStarlinkRenewalPaid(tx);
+      await tx.save();
+    }
+    return { ok: true, already: true };
+  }
   if (tx.meta?.fulfillment === 'done') {
     if (needsPaidNotifications(tx)) {
       const notifyCtx = {
@@ -1282,6 +1337,10 @@ export async function fulfillPaidTransaction(txDoc) {
     return fulfillRenewalTransaction(tx);
   }
 
+  if (tx.kind === 'starlink_renewal' && tx.starlinkKitId) {
+    return fulfillStarlinkRenewalTransaction(tx);
+  }
+
   if (tx.kind === 'voucher' && tx.packageId && tx.meta?.routerId) {
     return fulfillVoucherTransaction(tx);
   }
@@ -1303,6 +1362,21 @@ export async function markTransactionFailedByReference(clientReference, provider
   return { ok: true };
 }
 
+/**
+ * Write only these meta fields (and top-level fields) of a payment. Confirmations of one payment
+ * race, and saving a whole older copy would wipe marks another one just wrote.
+ */
+async function writeTxMetaFields(tx, metaFields, fields = {}) {
+  const $set = { ...fields };
+  for (const [k, v] of Object.entries(metaFields)) $set[`meta.${k}`] = v;
+  await Transaction.updateOne({ _id: tx._id }, { $set });
+  Object.assign(tx, fields);
+  tx.meta = { ...(tx.meta && typeof tx.meta === 'object' ? tx.meta : {}), ...metaFields };
+  if (typeof tx.unmarkModified === 'function') {
+    for (const k of ['meta', ...Object.keys(fields)]) tx.unmarkModified(k);
+  }
+}
+
 export async function markTransactionPaidByReference(clientReference, providerData = {}) {
   /* Atomic: when several confirmations race, only one moves the tx to paid. */
   let tx = await Transaction.findOneAndUpdate(
@@ -1321,48 +1395,47 @@ export async function markTransactionPaidByReference(clientReference, providerDa
     tx = (await Transaction.findById(tx._id)) || tx;
     try {
       await settlePaidTransactionToWallet(tx);
-      mergeTxMeta(tx, { walletSettleFailed: null });
-      await tx.save();
+      await writeTxMetaFields(tx, { walletSettleFailed: null });
     } catch (e) {
       console.error('[wallet] settle duplicate path failed', e?.message || e);
-      mergeTxMeta(tx, {
+      await writeTxMetaFields(tx, {
         walletSettleFailed: {
           at: new Date().toISOString(),
           error: e?.message || 'settle_failed',
         },
       });
-      await tx.save();
     }
     return { ok: true, duplicate: true };
   }
-  tx.status = 'paid';
-  tx.providerReference =
-    providerData.financialTransactionId ||
-    providerData.FinancialTransactionId ||
-    providerData.TransactionId ||
-    providerData.transactionId ||
-    providerData.ProviderRef ||
-    providerData.providerRef ||
-    tx.providerReference ||
-    '';
-  mergeTxMeta(tx, { callback: providerData, paymentFailed: false });
-  await tx.save();
+  await writeTxMetaFields(
+    tx,
+    { callback: providerData, paymentFailed: false },
+    {
+      providerReference:
+        providerData.financialTransactionId ||
+        providerData.FinancialTransactionId ||
+        providerData.TransactionId ||
+        providerData.transactionId ||
+        providerData.ProviderRef ||
+        providerData.providerRef ||
+        tx.providerReference ||
+        '',
+    }
+  );
   const result = await fulfillPaidTransaction(tx);
   /* Fulfilment saves its own copy of the tx; reload so the saves below do not overwrite it. */
   tx = (await Transaction.findById(tx._id)) || tx;
   try {
     await settlePaidTransactionToWallet(tx);
-    mergeTxMeta(tx, { walletSettleFailed: null });
-    await tx.save();
+    await writeTxMetaFields(tx, { walletSettleFailed: null });
   } catch (e) {
     console.error('[wallet] settle failed', e?.message || e);
-    mergeTxMeta(tx, {
+    await writeTxMetaFields(tx, {
       walletSettleFailed: {
         at: new Date().toISOString(),
         error: e?.message || 'settle_failed',
       },
     });
-    await tx.save();
   }
   return { ok: true, ...result };
 }

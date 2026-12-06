@@ -100,6 +100,7 @@ const EMPTY_EDIT = {
   maxAdmins: '',
   maxSmsPerMonth: '',
   remoteAccess: false,
+  starlink: false,
   billingEnabled: false,
   orgFee: '',
   routerFee: '',
@@ -238,6 +239,7 @@ export function SuperAdminOrganizationsPage() {
       maxAdmins: limitInput(o.limits?.maxAdmins),
       maxSmsPerMonth: limitInput(o.limits?.maxSmsPerMonth),
       remoteAccess: Boolean(o.modules?.remoteAccess),
+      starlink: Boolean(o.modules?.starlink),
       billingEnabled: Boolean(o.platformBilling?.enabled),
       orgFee: o.platformBilling?.orgFeeCents ? String(o.platformBilling.orgFeeCents / 100) : '',
       routerFee: o.platformBilling?.routerFeeCents ? String(o.platformBilling.routerFeeCents / 100) : '',
@@ -300,7 +302,7 @@ export function SuperAdminOrganizationsPage() {
           /* Only a status you change here counts as set by hand (billing leaves those alone). */
           ...(editForm.status !== (editing.status || 'active') ? { status: editForm.status } : {}),
           limits,
-          modules: { remoteAccess: editForm.remoteAccess },
+          modules: { remoteAccess: editForm.remoteAccess, starlink: editForm.starlink },
           platformBilling,
         }),
       });
@@ -544,6 +546,13 @@ export function SuperAdminOrganizationsPage() {
                     }`}
                   >
                     Remote access {o.modules?.remoteAccess ? 'on' : 'off'}
+                  </span>
+                  <span
+                    className={`rounded-md px-2 py-0.5 text-[11px] ring-1 ring-inset ${
+                      o.modules?.starlink ? 'bg-emerald-500/10 text-emerald-200 ring-emerald-500/30' : 'bg-slate-800/60 text-slate-500 ring-slate-700'
+                    }`}
+                  >
+                    Starlink kits {o.modules?.starlink ? 'on' : 'off'}
                   </span>
                 </div>
 
@@ -828,6 +837,20 @@ export function SuperAdminOrganizationsPage() {
                   type="checkbox"
                   checked={editForm.remoteAccess}
                   onChange={(e) => setEditForm((f) => ({ ...f, remoteAccess: e.target.checked }))}
+                  className="mt-1 h-4 w-4 rounded border-slate-600"
+                />
+              </label>
+              <label className="flex cursor-pointer items-start justify-between gap-4 rounded-lg border border-slate-800 bg-slate-950/50 px-3 py-2.5">
+                <span>
+                  <span className="block text-sm text-white">Starlink kits</span>
+                  <span className="block text-[11px] text-slate-500">
+                    Track Starlink subscriptions: fixed renewal dates, grace period, reminders and online renewal.
+                  </span>
+                </span>
+                <input
+                  type="checkbox"
+                  checked={editForm.starlink}
+                  onChange={(e) => setEditForm((f) => ({ ...f, starlink: e.target.checked }))}
                   className="mt-1 h-4 w-4 rounded border-slate-600"
                 />
               </label>

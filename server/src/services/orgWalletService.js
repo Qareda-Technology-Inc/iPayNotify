@@ -125,6 +125,22 @@ export async function settlePaidTransactionToWallet(txDoc) {
   }
 }
 
+/**
+ * Write only these fields of the payment. Several confirmations of one payment run at once, and
+ * saving the whole `meta` from an older copy would wipe what another one just wrote
+ * (e.g. the renewal's "done" marks, which the retry job would then apply a second time).
+ */
+async function writeTxFields(txDoc, fields, metaFields) {
+  const $set = { ...fields };
+  for (const [k, v] of Object.entries(metaFields)) $set[`meta.${k}`] = v;
+  await Transaction.updateOne({ _id: txDoc._id }, { $set });
+  Object.assign(txDoc, fields);
+  txDoc.meta = { ...(txDoc.meta && typeof txDoc.meta === 'object' ? txDoc.meta : {}), ...metaFields };
+  if (typeof txDoc.unmarkModified === 'function') {
+    for (const k of ['meta', ...Object.keys(fields)]) txDoc.unmarkModified(k);
+  }
+}
+
 async function creditClaimedTransaction(txDoc, orgId) {
   const existing = await OrgLedgerEntry.findOne({
     organizationId: orgId,
@@ -132,20 +148,17 @@ async function creditClaimedTransaction(txDoc, orgId) {
     type: 'sale_credit',
   }).lean();
   if (existing) {
-    const prev = txDoc.meta && typeof txDoc.meta === 'object' ? { ...txDoc.meta } : {};
-    txDoc.meta = { ...prev, walletSettled: true };
-    if (txDoc.orgNetCents == null) txDoc.orgNetCents = existing.amountCents;
-    await txDoc.save();
+    await writeTxFields(
+      txDoc,
+      txDoc.orgNetCents == null ? { orgNetCents: existing.amountCents } : {},
+      { walletSettled: true }
+    );
     return { ok: true, duplicate: true };
   }
 
   const org = await Organization.findById(orgId).select('billing').lean();
   const feeBps = await resolvePlatformFeeBps(org?.billing);
   const { platformFeeCents, orgNetCents } = computeFeeSplit(txDoc.amountCents, feeBps);
-
-  txDoc.feeBps = feeBps;
-  txDoc.platformFeeCents = platformFeeCents;
-  txDoc.orgNetCents = orgNetCents;
 
   if (orgNetCents > 0) {
     await appendLedgerEntry({
@@ -157,9 +170,11 @@ async function creditClaimedTransaction(txDoc, orgId) {
     });
   }
 
-  const prev = txDoc.meta && typeof txDoc.meta === 'object' ? { ...txDoc.meta } : {};
-  txDoc.meta = { ...prev, walletSettled: true, feeBps, platformFeeCents, orgNetCents };
-  await txDoc.save();
+  await writeTxFields(
+    txDoc,
+    { feeBps, platformFeeCents, orgNetCents },
+    { walletSettled: true, feeBps, platformFeeCents, orgNetCents }
+  );
 
   return { ok: true, feeBps, platformFeeCents, orgNetCents };
 }

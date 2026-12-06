@@ -3,13 +3,13 @@ import { Navigate } from 'react-router-dom';
 import { apiFetch } from '../api.js';
 
 /**
- * @param {{ allow?: string[], module?: 'tickets' | 'remoteAccess', children: import('react').ReactNode }} props
+ * @param {{ allow?: string[], module?: 'tickets' | 'remoteAccess' | 'starlink', children: import('react').ReactNode }} props
  */
 export function RoleGate({ allow = [], module, children }) {
   const [state, setState] = useState({
     loading: true,
     role: null,
-    modules: { tickets: false, remoteAccess: false },
+    modules: { tickets: false, remoteAccess: false, starlink: false },
   });
   const allowed = useMemo(() => new Set((allow || []).map((r) => String(r))), [allow]);
 
@@ -24,6 +24,7 @@ export function RoleGate({ allow = [], module, children }) {
           modules: {
             tickets: Boolean(d?.modules?.tickets),
             remoteAccess: Boolean(d?.modules?.remoteAccess),
+            starlink: Boolean(d?.modules?.starlink),
           },
         });
       })
@@ -32,7 +33,7 @@ export function RoleGate({ allow = [], module, children }) {
           setState({
             loading: false,
             role: null,
-            modules: { tickets: false, remoteAccess: false },
+            modules: { tickets: false, remoteAccess: false, starlink: false },
           });
         }
       });

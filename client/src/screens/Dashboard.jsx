@@ -9,6 +9,7 @@ import { TicketsPage } from '../pages/TicketsPage.jsx';
 import { TemplatesPage } from '../pages/TemplatesPage.jsx';
 import { PppoePanel } from '../components/PppoePanel.jsx';
 import { RemoteAccessPanel } from '../components/RemoteAccessPanel.jsx';
+import { StarlinkKitsPage } from '../pages/StarlinkKitsPage.jsx';
 import { MessagesPage } from '../pages/MessagesPage.jsx';
 import { RoutersPanel } from '../components/RoutersPanel.jsx';
 import { CustomersPage } from '../pages/CustomersPage.jsx';
@@ -169,6 +170,14 @@ export function Dashboard({ onSignOut }) {
               module="remoteAccess"
             >
               <RemoteAccessPanel />
+            </RoleGate>
+          }
+        />
+        <Route
+          path="users/starlink"
+          element={
+            <RoleGate allow={['super_admin', 'org_admin', 'org_staff']} module="starlink">
+              <StarlinkKitsPage />
             </RoleGate>
           }
         />

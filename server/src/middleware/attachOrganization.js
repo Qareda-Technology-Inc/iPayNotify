@@ -2,7 +2,7 @@ import mongoose from 'mongoose';
 import { Organization, Admin } from '../models/index.js';
 import { normalizeOrgModules } from '../services/orgModulesService.js';
 
-const PLATFORM_MODULES = { tickets: true, remoteAccess: true };
+const PLATFORM_MODULES = { tickets: true, remoteAccess: true, starlink: true };
 
 async function attachOrganizationMeta(req) {
   if (req.organizationId && mongoose.isValidObjectId(String(req.organizationId))) {

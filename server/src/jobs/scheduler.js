@@ -5,6 +5,7 @@ import {
 } from '../services/renewalService.js';
 import { enforceHotspotPlans } from '../services/hotspotService.js';
 import { runExpiryReminderSmsJob } from '../services/expiryReminderSmsService.js';
+import { runStarlinkReminderJob } from '../services/starlinkKitService.js';
 import {
   expireStalePendingPayments,
   reconcileRecentHubtelPayments,
@@ -30,6 +31,7 @@ let routerMonitorTask;
 let hubtelReconcileTask;
 let stuckPaymentTask;
 let orgBillingTask;
+let starlinkReminderTask;
 
 export function startBillingScheduler() {
   if (!routerMonitorTask) {
@@ -240,6 +242,25 @@ export function startBillingScheduler() {
     console.log(`[billing] organisation platform billing every 30 minutes (${config.cronTz})`);
   }
 
+  if (!starlinkReminderTask && config.expiryReminderSms.enabled) {
+    const expr = config.expiryReminderSms.cron || '0 9 * * *';
+    starlinkReminderTask = cron.schedule(
+      expr,
+      async () => {
+        try {
+          const summary = await runStarlinkReminderJob();
+          if (summary.checked > 0 || summary.adminDigests > 0) {
+            console.log('[starlink] reminders', new Date().toISOString(), summary);
+          }
+        } catch (e) {
+          console.error('[starlink] reminders failed', e);
+        }
+      },
+      { timezone: config.cronTz }
+    );
+    console.log(`[starlink] renewal reminders "${expr}" (${config.cronTz})`);
+  }
+
   if (!stalePaymentsTask) {
     stalePaymentsTask = cron.schedule(
       '15 * * * *',
@@ -279,6 +300,10 @@ export function stopBillingScheduler() {
   if (expiryReminderSmsTask) {
     expiryReminderSmsTask.stop();
     expiryReminderSmsTask = null;
+  }
+  if (starlinkReminderTask) {
+    starlinkReminderTask.stop();
+    starlinkReminderTask = null;
   }
   if (stalePaymentsTask) {
     stalePaymentsTask.stop();

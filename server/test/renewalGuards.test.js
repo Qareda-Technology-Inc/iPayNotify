@@ -137,3 +137,25 @@ describe('PPPoE renewal guards', () => {
     expect(out.clientReference).toBeTruthy();
   });
 });
+
+describe('PPPoE renewal confirmed several times at once', () => {
+  it('keeps the renewal marks, so the retry job never extends it again', async () => {
+    const org = await createOrg();
+    const router = await createRouter(org);
+    const plan = await PlanPackage.create({
+      organizationId: org._id, name: 'Plan', kind: 'pppoe', priceCents: 10000, durationAmount: 30, durationUnit: 'day', activeProfile: 'p',
+    });
+    const until = new Date(Date.now() + 2 * DAY);
+    const acc = await PppoeAccount.create({
+      organizationId: org._id, routerId: router._id, packageId: plan._id, secretName: `race${Date.now()}`, secretPassword: 'pw',
+      renewCode: `RC${Date.now()}`, activeProfile: 'p', expiredProfile: 'e', paidUntil: until,
+    });
+    const out = await createPppoeRenewalCheckout({ renewCode: acc.renewCode, customerMsisdn: '0241234567' });
+    await Promise.all([1, 2, 3].map(() => markTransactionPaidByReference(out.clientReference, { TransactionId: 'r1' })));
+    const tx = await Transaction.findOne({ clientReference: out.clientReference }).lean();
+    expect(tx.meta.renewedUntil).toBeTruthy();
+    expect(tx.meta.walletSettled).toBe(true);
+    const fresh = await PppoeAccount.findById(acc._id);
+    expect(Math.round((fresh.paidUntil - until) / DAY)).toBe(30);
+  });
+});

@@ -107,9 +107,10 @@ export function AdminShell({ onSignOut }) {
   const adminDisplayName = String(me?.admin?.fullName || '').trim() || adminEmail;
   const adminRole = me?.admin?.role || 'super_admin';
   const isSuper = adminRole === 'super_admin';
-  const modules = me?.modules || { tickets: false, remoteAccess: false };
+  const modules = me?.modules || { tickets: false, remoteAccess: false, starlink: false };
   const showTickets = isSuper || Boolean(modules.tickets);
   const showRemoteAccess = isSuper || Boolean(modules.remoteAccess);
+  const showStarlink = isSuper || Boolean(modules.starlink);
   const organizationName = me?.organizationName || null;
   const platformScope = Boolean(me?.platformScope) || (isSuper && !me?.organizationId);
   const orgBilling = !platformScope ? me?.organizationBilling : null;
@@ -259,6 +260,16 @@ export function AdminShell({ onSignOut }) {
             {showRemoteAccess ? (
               <SideLink to="/users/remote-access" badge={counts?.remoteAccessSubscriptions}>
                 Remote access
+              </SideLink>
+            ) : null}
+            {showStarlink ? (
+              <SideLink
+                to="/users/starlink"
+                badge={counts?.starlinkNotRenewed || undefined}
+                badgeTone="alert"
+                badgeTitle="Kits past their renewal date and not renewed"
+              >
+                Starlink kits
               </SideLink>
             ) : null}
           </NavGroup>

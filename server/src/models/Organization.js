@@ -51,6 +51,8 @@ const organizationModulesSchema = new mongoose.Schema(
     tickets: { type: Boolean, default: false },
     /** Remote-access subscriptions (non-PPPoE) */
     remoteAccess: { type: Boolean, default: false },
+    /** Starlink kit subscriptions: fixed renewal dates, grace period, online renewal */
+    starlink: { type: Boolean, default: false },
   },
   { _id: false }
 );
