@@ -10,6 +10,10 @@ vi.mock('../src/integrations/arkesel.js', async (o) => ({
     return { ok: true };
   }),
 }));
+vi.mock('../src/integrations/hubtel.js', async (o) => ({
+  ...(await o()),
+  buildHubtelCheckoutSession: vi.fn(() => ({ ok: true, mock: true, checkoutUrl: 'https://pay.test/checkout' })),
+}));
 vi.mock('../src/integrations/mail.js', async (o) => ({
   ...(await o()),
   sendSmtpMail: vi.fn(async (m) => {
@@ -18,7 +22,8 @@ vi.mock('../src/integrations/mail.js', async (o) => ({
   }),
 }));
 
-const { Admin, SubscriptionReminder } = await import('../src/models/index.js');
+const { Admin, SubscriptionReminder, Transaction } = await import('../src/models/index.js');
+const { markTransactionPaidByReference, retryPaidFulfillments } = await import('../src/services/paymentService.js');
 const svc = await import('../src/services/subscriptionReminderService.js');
 const { addBillingMonths, parseDay } = await import('../src/utils/fixedBillingDate.js');
 
@@ -84,4 +89,57 @@ describe('subscription reminders', () => {
     expect(await svc.runSubscriptionReminderJob()).toMatchObject({ listed: 0 });
     expect(out.mail).toHaveLength(0);
   });
+
+  it('customer renews online: found by renew ID or phone, paid once, date stays on the same day', async () => {
+    const r = await svc.createSubscriptionReminder({
+      customerName: 'Ama Mensah', phone: '0241111111', service: 'Starlink', priceCents: 75000, renewalDate: day(-10),
+    });
+    expect(r.renewCode).toMatch(/^QF[A-Z2-9]{6}$/);
+    expect(r.renewUrl).toContain(`id=${r.renewCode}`);
+
+    const byCode = await svc.findSubscriptionForRenew({ renewCode: r.renewCode.toLowerCase() });
+    const byPhone = await svc.findSubscriptionForRenew({ phone: '233241111111', pppoeMatchesForPhone: async () => 0 });
+    expect(String(byCode._id)).toBe(String(r._id));
+    expect(String(byPhone._id)).toBe(String(r._id));
+    await expect(svc.findSubscriptionForRenew({ phone: '0241111111', pppoeMatchesForPhone: async () => 1 })).rejects.toMatchObject({ status: 409 });
+    expect(await svc.findSubscriptionForRenew({ renewCode: 'QFNOPE22' })).toBeNull();
+
+    const quote = svc.quoteSubscription(byCode);
+    expect(quote).toMatchObject({ type: 'subscription', status: 'grace', amountCents: 75000, service: 'Starlink' });
+    const next = addBillingMonths(parseDay(day(-10)), 1, r.billingDay);
+    expect(iso(quote.nextRenewalAfterPay)).toBe(iso(next));
+
+    const checkout = await svc.createSubscriptionCheckout(byCode, { customerMsisdn: '0249999999' });
+    await expect(svc.createSubscriptionCheckout(byCode, {})).rejects.toMatchObject({ publicCode: 'renewal_payment_pending' });
+
+    /* Three confirmations of the same payment at once. */
+    await Promise.all([1, 2, 3].map(() => markTransactionPaidByReference(checkout.clientReference, { TransactionId: 'h1' })));
+    const after = await SubscriptionReminder.findById(r._id);
+    expect(iso(after.renewalDate)).toBe(iso(next));
+    const tx = await Transaction.findOne({ clientReference: checkout.clientReference }).lean();
+    expect(tx).toMatchObject({ kind: 'subscription', status: 'paid' });
+    expect(tx.organizationId).toBeUndefined();
+    expect(tx.meta.fulfillment).toBe('done');
+    expect(out.sms.filter((m) => /is renewed/.test(m.message))).toHaveLength(1);
+
+    /* A lost "done" mark is repaired by the retry job without renewing again. */
+    await Transaction.updateOne(
+      { _id: tx._id },
+      { $unset: { 'meta.renewedUntil': '', 'meta.fulfillment': '' }, $set: { 'meta.renewClaimedAt': new Date(Date.now() - 600000).toISOString(), updatedAt: new Date(Date.now() - 600000) } },
+      { timestamps: false }
+    );
+    await retryPaidFulfillments();
+    expect(iso((await SubscriptionReminder.findById(r._id)).renewalDate)).toBe(iso(next));
+    expect((await Transaction.findById(tx._id).lean()).meta.fulfillment).toBe('done');
+    expect(out.sms.filter((m) => /is renewed/.test(m.message))).toHaveLength(1);
+  });
+
+  it('SMS link tells the customer the date, amount and link', async () => {
+    const r = await svc.createSubscriptionReminder({ customerName: 'Kofi Boateng', phone: '0242222222', service: 'Starlink', priceCents: 45000, renewalDate: day(3) });
+    await svc.smsRenewLink(r._id);
+    expect(out.sms[0].message).toMatch(/^Hi Kofi, your Starlink renews on .*\. Amount GHS 450\.00\. Renew online: https:\/\/app\.test\/portal\/renew\?id=QF/);
+    const noPhone = await svc.createSubscriptionReminder({ customerName: 'Yaw', renewalDate: day(3) });
+    await expect(svc.smsRenewLink(noPhone._id)).rejects.toMatchObject({ status: 400 });
+  });
 });
+

@@ -13,7 +13,13 @@ import {
   reconcilePaymentStatus,
   recordHubtelClientCheckoutEvent,
   submitPaystackOtp,
+  findPppoeForRenewal,
 } from '../services/paymentService.js';
+import {
+  createSubscriptionCheckout,
+  findSubscriptionForRenew,
+  quoteSubscription,
+} from '../services/subscriptionReminderService.js';
 import {
   applySitePrices,
   loadPortalPlans,
@@ -163,6 +169,22 @@ publicPortalRouter.get(
   })
 );
 
+/**
+ * The renew page serves PPPoE lines and the platform's subscriptions (Starlink, ticket
+ * subscriptions…). A renew ID of a subscription, or a phone matching only one subscription,
+ * goes to the subscription; everything else is PPPoE as before.
+ */
+async function subscriptionFor({ renewCode, phone, hasCode, hasPhone }) {
+  if (hasCode) return findSubscriptionForRenew({ renewCode });
+  if (hasPhone) {
+    return findSubscriptionForRenew({
+      phone,
+      pppoeMatchesForPhone: async () => (await findPppoeForRenewal({ phone })).length,
+    });
+  }
+  return null;
+}
+
 publicPortalRouter.post(
   '/renew/quote',
   limits.renewQuote,
@@ -176,6 +198,9 @@ publicPortalRouter.post(
         error: 'Enter your renew ID, registered phone, or PPPoE username',
       });
     }
+
+    const sub = await subscriptionFor({ renewCode, phone, hasCode, hasPhone });
+    if (sub) return res.json(quoteSubscription(sub));
 
     let routerId;
     if (hasSecret && !hasCode && !hasPhone) {
@@ -234,6 +259,17 @@ publicPortalRouter.post(
       return res.status(400).json({
         error: 'Enter your renew ID, registered phone, or PPPoE username',
       });
+    }
+
+    const sub = await subscriptionFor({ renewCode, phone, hasCode, hasPhone });
+    if (sub) {
+      return res.json(
+        await createSubscriptionCheckout(sub, {
+          customerMsisdn: customerMsisdn ? String(customerMsisdn).replace(/\s/g, '') : undefined,
+          customerName,
+          payAgain: req.body?.payAgain === true,
+        })
+      );
     }
 
     let routerId;

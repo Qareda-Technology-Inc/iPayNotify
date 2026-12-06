@@ -42,6 +42,7 @@ import {
   updateSubscriptionReminder,
   deleteSubscriptionReminder,
   markSubscriptionRenewed,
+  smsRenewLink,
 } from '../services/subscriptionReminderService.js';
 import { applyOrgBillingStatus, sendOrgBillReminder } from '../services/orgPlatformBillingService.js';
 
@@ -97,6 +98,7 @@ router.post('/subscriptions', asyncHandler(async (req, res) => res.status(201).j
 router.patch('/subscriptions/:id', asyncHandler(async (req, res) => res.json(await updateSubscriptionReminder(req.params.id, req.body || {}))));
 router.delete('/subscriptions/:id', asyncHandler(async (req, res) => res.json(await deleteSubscriptionReminder(req.params.id))));
 router.post('/subscriptions/:id/renewed', asyncHandler(async (req, res) => res.json(await markSubscriptionRenewed(req.params.id))));
+router.post('/subscriptions/:id/sms-link', asyncHandler(async (req, res) => res.json(await smsRenewLink(req.params.id))));
 
 router.get(
   '/organizations',

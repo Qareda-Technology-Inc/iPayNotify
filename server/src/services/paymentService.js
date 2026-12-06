@@ -29,8 +29,9 @@ import { settlePaidTransactionToWallet } from './orgWalletService.js';
 import { sitePlanQuery, sitePriceMap } from './portalContextService.js';
 import { applyOrgBillPayment } from './orgPlatformBillingService.js';
 import { assertNoRecentRenewalForPortal } from './renewalGuardService.js';
+import { fulfillSubscriptionPayment, notifySubscriptionPaid } from './subscriptionReminderService.js';
 
-function newClientReference() {
+export function newClientReference() {
   return `QF-${crypto.randomBytes(12).toString('hex')}`;
 }
 
@@ -78,6 +79,49 @@ function checkoutResponseFromHubtel(tx, session, extras = {}) {
     hubtelConfig: session.config,
     ...extras,
   };
+}
+
+/**
+ * Open the Hubtel checkout (or the test draft checkout) for a pending tx that is already saved.
+ * Used for subscription renewals; PPPoE and hotspot build their own.
+ */
+export async function startHubtelCheckoutForTx(tx, { description, packageName, customerMsisdn, customerName }) {
+  const amountGhs = tx.amountCents / 100;
+  const billing = await resolveOrgBilling(tx.organizationId);
+  if (config.paymentDraftCheckout) {
+    return finalizeDraftCheckout(tx, {
+      amountGhs,
+      amountCents: tx.amountCents,
+      currency: tx.currency,
+      description,
+      packageName,
+      merchantName: billing.merchantDisplayName,
+      customerMsisdn,
+      customerName,
+    });
+  }
+  const session = buildHubtelCheckoutSession({
+    amountGhs,
+    description: `${billing.merchantDisplayName}: ${description}`,
+    customerMsisdn,
+    clientReference: tx.clientReference,
+    hubtel: billing.hubtel,
+    publicAppBaseUrl: publicBase(),
+  });
+  if (!session.ok) {
+    tx.status = 'failed';
+    mergeTxMeta(tx, { hubtelError: session.error });
+    await tx.save();
+    const err = new Error(session.error || 'Could not start payment');
+    err.status = session.status || 502;
+    throw err;
+  }
+  mergeTxMeta(tx, {
+    hubtelCheckout: true,
+    hubtelCallbackUrl: session.config?.callbackUrl || resolveHubtelCallbackUrl(billing.hubtel),
+  });
+  await tx.save();
+  return checkoutResponseFromHubtel(tx, session, { amountCents: tx.amountCents, currency: tx.currency, packageName });
 }
 
 function populateRenewAccount(q) {
@@ -1207,7 +1251,7 @@ export async function retryPaidFulfillments({ maxAgeHours = 24, limit = 50 } = {
   /* Paid renewals never extended: fulfilment never ran, or crashed after claiming. */
   const staleClaim = new Date(Date.now() - 5 * 60 * 1000).toISOString();
   const unapplied = await Transaction.find({
-    kind: 'renewal',
+    kind: { $in: ['renewal', 'subscription'] },
     status: 'paid',
     createdAt: { $gte: since },
     updatedAt: { $lte: new Date(Date.now() - 60 * 1000) },
@@ -1243,6 +1287,16 @@ export async function fulfillPaidTransaction(txDoc) {
 
   /* Organisation paying its platform bill: no customer SMS, no wallet credit. */
   if (tx.kind === 'org_subscription') return applyOrgBillPayment(tx);
+
+  if (tx.kind === 'subscription' && tx.subscriptionReminderId) {
+    if (tx.meta?.fulfillment === 'done') {
+      if (tx.meta?.smsNotification?.status !== 'sent' && tx.meta?.smsNotification?.status !== 'skipped') {
+        await notifySubscriptionPaid(tx);
+      }
+      return { ok: true, already: true };
+    }
+    return fulfillSubscriptionPayment(tx);
+  }
 
   /** Already fulfilled: still retry SMS / admin email if they never succeeded. */
   if (tx.meta?.fulfillment === 'done') {

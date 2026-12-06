@@ -16,6 +16,51 @@ function DetailRow({ label, children }) {
   );
 }
 
+function dayLabel(d) {
+  return d
+    ? new Date(d).toLocaleDateString('en-GB', { timeZone: 'Africa/Accra', day: 'numeric', month: 'short', year: 'numeric' })
+    : '';
+}
+
+const NO_PRICE_PPPOE = 'This line has no renewal price. Ask your ISP to link a PPPoE package with a price.';
+const noPriceMessage = (q) =>
+  q?.type === 'subscription' ? 'This subscription has no price yet. Ask your provider.' : NO_PRICE_PPPOE;
+
+/** Subscription (Starlink, ticket subscription…): fixed renewal date, so paying late does not move the next one. */
+function SubscriptionQuote({ quote }) {
+  const plural = (n) => `${n} day${n === 1 ? '' : 's'}`;
+  const statusLine =
+    quote.status === 'overdue'
+      ? `Overdue — grace ended ${dayLabel(quote.graceEndsAt)}`
+      : quote.status === 'grace'
+        ? `Not renewed — ${plural(quote.graceDaysLeft)} left to renew`
+        : quote.daysToRenewal === 0
+          ? 'Due today'
+          : `Due in ${plural(quote.daysToRenewal)}`;
+  const late = quote.status === 'grace' || quote.status === 'overdue';
+  return (
+    <div className="rounded-xl border border-slate-800 bg-slate-900/60 px-4 py-1 text-sm">
+      <DetailRow label="Renew ID">
+        <span className="font-mono">{quote.renewCode}</span>
+      </DetailRow>
+      <DetailRow label="Customer">{quote.customerName}</DetailRow>
+      <DetailRow label="Subscription">{quote.service}</DetailRow>
+      <DetailRow label="Renewal date">{dayLabel(quote.renewalDate)}</DetailRow>
+      <DetailRow label="Status">
+        <span className={late ? 'text-amber-300' : ''}>{statusLine}</span>
+      </DetailRow>
+      <DetailRow label="Amount">
+        <span className="text-lg font-semibold text-emerald-400">
+          {(quote.amountCents / 100).toFixed(2)} {quote.currency}
+        </span>
+      </DetailRow>
+      <DetailRow label="Next renewal after pay">
+        <span className="text-emerald-300">{dayLabel(quote.nextRenewalAfterPay)}</span>
+      </DetailRow>
+    </div>
+  );
+}
+
 function estimateNewPaidUntil(paidUntil, durationDays) {
   const days = Number(durationDays);
   if (!Number.isFinite(days) || days <= 0) return null;
@@ -88,7 +133,7 @@ export function RenewPage() {
     publicFetch('/api/public/renew/quote', { method: 'POST', body: JSON.stringify(body) })
       .then((data) => {
         if (data.needsPrice) {
-          setError('This line has no renewal price. Ask your ISP to link a PPPoE package with a price.');
+          setError(noPriceMessage(data));
           return;
         }
         applyQuote(data, body);
@@ -119,9 +164,7 @@ export function RenewPage() {
         body: JSON.stringify(body),
       });
       if (data.needsPrice) {
-        setError(
-          'This line has no renewal price. Ask your ISP to link a PPPoE package with a price.'
-        );
+        setError(noPriceMessage(data));
         return;
       }
       applyQuote(data, body);
@@ -195,7 +238,7 @@ export function RenewPage() {
         ? 'Your PPP login name'
         : 'e.g. QF7K2M9P';
 
-  const previewUntil = quote
+  const previewUntil = quote && quote.type !== 'subscription'
     ? estimateNewPaidUntil(quote.paidUntil, quote.durationDays)
     : null;
 
@@ -336,6 +379,9 @@ export function RenewPage() {
 
       {step === 'review' && quote && (
         <form onSubmit={doCheckout} className="mt-8 space-y-4">
+          {quote.type === 'subscription' ? (
+            <SubscriptionQuote quote={quote} />
+          ) : (
           <div className="rounded-xl border border-slate-800 bg-slate-900/60 px-4 py-1 text-sm">
             {quote.renewCode ? (
               <DetailRow label="Renew ID">
@@ -376,6 +422,7 @@ export function RenewPage() {
               </DetailRow>
             ) : null}
           </div>
+          )}
 
           <label className="block text-sm">
             <span className="text-slate-300">MoMo number to pay with</span>

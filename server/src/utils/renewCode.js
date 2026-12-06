@@ -1,5 +1,5 @@
 import crypto from 'crypto';
-import { PppoeAccount } from '../models/index.js';
+import { PppoeAccount, SubscriptionReminder } from '../models/index.js';
 
 /** Crockford-ish alphabet — no I/O/0/1 to reduce misreads when SMS'd. */
 const CODE_CHARS = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
@@ -32,7 +32,9 @@ function randomRenewCodeBody(length = 6) {
 export async function allocateUniqueRenewCode() {
   for (let i = 0; i < 30; i++) {
     const code = `QF${randomRenewCodeBody(6)}`;
-    const exists = await PppoeAccount.exists({ renewCode: code });
+    /* PPPoE lines and subscriptions share the renew page, so an ID is unique across both. */
+    const exists =
+      (await PppoeAccount.exists({ renewCode: code })) || (await SubscriptionReminder.exists({ renewCode: code }));
     if (!exists) return code;
   }
   throw new Error('Could not allocate unique renew code');

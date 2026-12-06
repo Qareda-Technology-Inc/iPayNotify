@@ -1,22 +1,28 @@
 import mongoose from 'mongoose';
-import { SubscriptionReminder } from '../models/index.js';
+import { SubscriptionReminder, Transaction } from '../models/index.js';
 import { config } from '../config.js';
 import { sendArkeselSms } from '../integrations/arkesel.js';
 import { sendSmtpMail } from '../integrations/mail.js';
 import { normalizeGhanaMsisdn } from '../utils/phoneGhana.js';
 import { addBillingMonths, daysFromToday, parseDay, startOfDay, DAY_MS } from '../utils/fixedBillingDate.js';
 import { alertRecipients } from './routerMonitorService.js';
+import { allocateUniqueRenewCode, normalizeRenewCode } from '../utils/renewCode.js';
+import { publicRenewUrl } from '../utils/renewLink.js';
+import { newClientReference, startHubtelCheckoutForTx } from './paymentService.js';
 
 export const DUE_SOON_DAYS = 7;
 export const DEFAULT_GRACE_DAYS = 21;
 /** Overdue ones stay in the daily reminder this many days after grace ends, then drop off. */
 const OVERDUE_REMIND_DAYS = 7;
 
-function httpError(status, message) {
+function httpError(status, message, extra = {}) {
   const e = new Error(message);
   e.status = status;
+  Object.assign(e, extra);
   return e;
 }
+
+const money = (cents, currency = 'GHS') => `${currency} ${((Number(cents) || 0) / 100).toFixed(2)}`;
 
 export function formatDay(d) {
   return new Date(d).toLocaleDateString('en-GB', { timeZone: 'Africa/Accra', day: 'numeric', month: 'short', year: 'numeric' });
@@ -38,10 +44,17 @@ export function reminderStatus(r, now = new Date()) {
   return { status, daysToRenewal, graceEndsAt, graceDaysLeft: Math.max(0, graceLeft) };
 }
 
-const view = (r, now) => ({ ...(typeof r.toObject === 'function' ? r.toObject() : r), ...reminderStatus(r, now) });
+function view(r, now) {
+  const { paidTransactionIds, ...rest } = typeof r.toObject === 'function' ? r.toObject() : r;
+  return { ...rest, ...reminderStatus(r, now), renewUrl: rest.renewCode ? publicRenewUrl(rest.renewCode) : '' };
+}
 
 export async function listSubscriptionReminders({ now = new Date() } = {}) {
-  const rows = await SubscriptionReminder.find().sort({ renewalDate: 1 }).lean();
+  let rows = await SubscriptionReminder.find().sort({ renewalDate: 1 }).lean();
+  if (rows.some((r) => !r.renewCode)) {
+    for (const r of rows) if (!r.renewCode) await ensureRenewCode(r._id);
+    rows = await SubscriptionReminder.find().sort({ renewalDate: 1 }).lean();
+  }
   return rows.map((r) => view(r, now));
 }
 
@@ -64,6 +77,11 @@ function readInput(input, { partial = false } = {}) {
     out.renewalDate = d;
     out.billingDay = d.getUTCDate();
   }
+  if (input.priceCents !== undefined) {
+    const p = Math.round(Number(input.priceCents));
+    if (!Number.isFinite(p) || p < 0) throw httpError(400, 'Enter a valid price.');
+    out.priceCents = p;
+  }
   if (input.graceDays !== undefined && input.graceDays !== '') {
     const g = Math.floor(Number(input.graceDays));
     if (!Number.isFinite(g) || g < 0 || g > 90) throw httpError(400, 'Grace period must be 0–90 days.');
@@ -73,7 +91,7 @@ function readInput(input, { partial = false } = {}) {
 }
 
 export async function createSubscriptionReminder(input) {
-  return view(await SubscriptionReminder.create(readInput(input)));
+  return view(await SubscriptionReminder.create({ ...readInput(input), renewCode: await allocateUniqueRenewCode() }));
 }
 
 export async function updateSubscriptionReminder(id, input) {
@@ -154,4 +172,182 @@ export async function runSubscriptionReminderJob({ now = new Date() } = {}) {
   ]);
   const ok = (rs) => rs.filter((r) => r.status === 'fulfilled' && r.value?.ok).length;
   return { listed: items.length, emails: ok(mail), sms: ok(texts) };
+}
+
+/* —— Online renewal on the public renew page —— */
+
+/** Older rows had no renew ID: give them one the first time it is needed. */
+export async function ensureRenewCode(id) {
+  const doc = await SubscriptionReminder.findById(id);
+  if (doc && !doc.renewCode) {
+    doc.renewCode = await allocateUniqueRenewCode();
+    await doc.save();
+  }
+  return doc;
+}
+
+function phoneVariants(raw) {
+  const msisdn = normalizeGhanaMsisdn(raw);
+  return msisdn ? [`0${msisdn.slice(3)}`, msisdn] : [];
+}
+
+/**
+ * The subscription a customer means on the renew page, or null (then it is a PPPoE line).
+ * A phone must match exactly one account across subscriptions and PPPoE lines.
+ */
+export async function findSubscriptionForRenew({ renewCode, phone, pppoeMatchesForPhone }) {
+  const code = normalizeRenewCode(renewCode);
+  if (code) return SubscriptionReminder.findOne({ renewCode: code });
+  const variants = phoneVariants(phone);
+  if (!variants.length) return null;
+  const subs = await SubscriptionReminder.find({ phone: { $in: variants } });
+  if (!subs.length) return null;
+  const others = pppoeMatchesForPhone ? await pppoeMatchesForPhone() : 0;
+  if (subs.length + others > 1) {
+    throw httpError(409, 'Several accounts match that phone. Use the renew ID you were sent instead.');
+  }
+  return subs[0];
+}
+
+export function quoteSubscription(r, now = new Date()) {
+  const s = reminderStatus(r, now);
+  return {
+    type: 'subscription',
+    renewCode: r.renewCode,
+    customerName: r.customerName,
+    customerPhone: r.phone || null,
+    service: r.service || 'Subscription',
+    packageName: r.service || 'Subscription',
+    amountCents: r.priceCents || 0,
+    currency: r.currency || 'GHS',
+    needsPrice: !(r.priceCents > 0),
+    renewalDate: r.renewalDate,
+    nextRenewalAfterPay: addBillingMonths(r.renewalDate, 1, r.billingDay),
+    ...s,
+  };
+}
+
+const PAID_WINDOW_MS = 30 * 60 * 1000;
+const PENDING_WINDOW_MS = 10 * 60 * 1000;
+
+export async function createSubscriptionCheckout(r, { customerMsisdn, customerName, payAgain = false }) {
+  if (!(r.priceCents > 0)) throw httpError(400, 'This subscription has no price yet. Ask your provider.');
+  if (!payAgain) {
+    const now = Date.now();
+    const [paid, pending] = await Promise.all([
+      Transaction.exists({ subscriptionReminderId: r._id, status: 'paid', updatedAt: { $gte: new Date(now - PAID_WINDOW_MS) } }),
+      Transaction.exists({ subscriptionReminderId: r._id, status: 'pending', createdAt: { $gte: new Date(now - PENDING_WINDOW_MS) } }),
+    ]);
+    if (paid) {
+      throw httpError(409, `This was renewed a few minutes ago. The next renewal date is ${formatDay(r.renewalDate)}.`, {
+        publicCode: 'renewal_recently_paid',
+      });
+    }
+    if (pending) {
+      throw httpError(409, 'A payment started a few minutes ago and may still go through. Approve the MoMo prompt, or wait a few minutes.', {
+        publicCode: 'renewal_payment_pending',
+      });
+    }
+  }
+  const msisdn = normalizeGhanaMsisdn(customerMsisdn) || normalizeGhanaMsisdn(r.phone) || '';
+  if (!msisdn) throw httpError(400, 'Enter the MoMo number that will pay.');
+  const name = String(customerName || '').trim() || r.customerName;
+  /* No organisation: this is the platform's own customer, paid to the platform's Hubtel account. */
+  const tx = await Transaction.create({
+    subscriptionReminderId: r._id,
+    amountCents: r.priceCents,
+    currency: r.currency || 'GHS',
+    status: 'pending',
+    kind: 'subscription',
+    clientReference: newClientReference(),
+    provider: 'hubtel',
+    customerPhone: msisdn,
+    customerName: name,
+    meta: { service: r.service || '', renewCode: r.renewCode, fulfillment: 'pending' },
+  });
+  return startHubtelCheckoutForTx(tx, {
+    description: `${r.service || 'Subscription'} renewal — ${r.customerName}`,
+    packageName: r.service || 'Subscription',
+    customerMsisdn: msisdn,
+    customerName: name,
+  });
+}
+
+/**
+ * Paid online: move the renewal date one month (same day). The callback, the status poll and the
+ * retry job may all arrive here for one payment; it is applied once, and lost marks are repaired.
+ */
+export async function fulfillSubscriptionPayment(txDoc) {
+  const tx = await Transaction.findOneAndUpdate(
+    { _id: txDoc._id, status: 'paid', 'meta.renewedUntil': { $exists: false }, 'meta.renewClaimedAt': { $exists: false } },
+    { $set: { 'meta.renewClaimedAt': new Date().toISOString() } },
+    { new: true }
+  );
+  if (!tx) return { ok: true, already: true };
+
+  let doc = null;
+  let repaired = false;
+  for (let i = 0; i < 5 && !doc; i++) {
+    const r = await SubscriptionReminder.findById(tx.subscriptionReminderId);
+    if (!r) {
+      await Transaction.updateOne({ _id: tx._id }, { $set: { 'meta.fulfillment': 'failed', 'meta.reason': 'subscription_missing' } });
+      return { ok: false, reason: 'subscription_missing' };
+    }
+    if (r.paidTransactionIds.some((id) => String(id) === String(tx._id))) {
+      doc = r;
+      repaired = true;
+      break;
+    }
+    doc = await SubscriptionReminder.findOneAndUpdate(
+      { _id: r._id, renewalDate: r.renewalDate, paidTransactionIds: { $ne: tx._id } },
+      {
+        $set: { renewalDate: addBillingMonths(r.renewalDate, 1, r.billingDay), lastRenewedAt: new Date() },
+        $push: { paidTransactionIds: { $each: [tx._id], $slice: -50 } },
+      },
+      { new: true }
+    );
+  }
+  if (!doc) throw new Error('subscription renewal: kept changing');
+
+  await Transaction.updateOne({ _id: tx._id }, { $set: { 'meta.fulfillment': 'done', 'meta.renewedUntil': doc.renewalDate } });
+  tx.meta = { ...tx.meta, fulfillment: 'done', renewedUntil: doc.renewalDate };
+  if (!repaired) await notifySubscriptionPaid(tx, doc);
+  return { ok: true, kind: 'subscription', renewalDate: doc.renewalDate };
+}
+
+/** Thank-you SMS with the next renewal date (once per payment). */
+export async function notifySubscriptionPaid(tx, docArg) {
+  const r = docArg || (await SubscriptionReminder.findById(tx.subscriptionReminderId));
+  if (!r || !tx.customerPhone) return;
+  let status;
+  try {
+    const res = await sendArkeselSms({
+      to: tx.customerPhone,
+      message: `Thank you ${String(r.customerName).split(/\s+/)[0]}. Your ${r.service || 'subscription'} is renewed. Next renewal date: ${formatDay(r.renewalDate)}.`,
+    });
+    status = res.skipped ? { status: 'skipped', reason: res.reason || 'not_configured' } : { status: res.ok ? 'sent' : 'failed', at: new Date().toISOString() };
+  } catch (e) {
+    status = { status: 'failed', at: new Date().toISOString(), error: e?.message || 'sms_threw' };
+  }
+  await Transaction.updateOne({ _id: tx._id }, { $set: { 'meta.smsNotification': status } });
+}
+
+/** Admin "SMS link": tells the customer the date, amount and their renew link. */
+export async function smsRenewLink(id) {
+  const r = await ensureRenewCode(id);
+  if (!r) throw httpError(404, 'Not found.');
+  const to = normalizeGhanaMsisdn(r.phone);
+  if (!to) throw httpError(400, 'Add a phone number first.');
+  const s = reminderStatus(r);
+  const when =
+    s.status === 'grace' || s.status === 'overdue'
+      ? `was due on ${formatDay(r.renewalDate)}`
+      : `renews on ${formatDay(r.renewalDate)}`;
+  const amount = r.priceCents > 0 ? ` Amount ${money(r.priceCents, r.currency)}.` : '';
+  const res = await sendArkeselSms({
+    to,
+    message: `Hi ${String(r.customerName).split(/\s+/)[0]}, your ${r.service || 'subscription'} ${when}.${amount} Renew online: ${publicRenewUrl(r.renewCode)}`,
+  });
+  if (!res.ok && !res.mock) throw httpError(502, res.error || res.reason || 'SMS was not sent.');
+  return { ok: true };
 }

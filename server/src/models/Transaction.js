@@ -11,6 +11,8 @@ const transactionSchema = new mongoose.Schema(
     packageId: { type: mongoose.Schema.Types.ObjectId, ref: 'PlanPackage' },
     pppoeAccountId: { type: mongoose.Schema.Types.ObjectId, ref: 'PppoeAccount' },
     hotspotVoucherId: { type: mongoose.Schema.Types.ObjectId, ref: 'HotspotVoucher' },
+    /** kind subscription: the super admin's subscription reminder renewed online. */
+    subscriptionReminderId: { type: mongoose.Schema.Types.ObjectId, ref: 'SubscriptionReminder' },
     amountCents: { type: Number, required: true },
     currency: { type: String, default: 'GHS' },
     status: {

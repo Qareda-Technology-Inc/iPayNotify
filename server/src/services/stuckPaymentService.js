@@ -54,7 +54,7 @@ function stuckQuery({ organizationId, olderThan, newerThan }) {
       { status: 'pending', 'meta.callbackUnverified': { $exists: true } },
       { status: 'pending', 'meta.clientReportedPaidAt': { $exists: true } },
       { status: 'paid', kind: 'voucher', 'meta.fulfillment': { $ne: 'done' } },
-      { status: 'paid', kind: 'renewal', 'meta.renewedUntil': { $exists: false } },
+      { status: 'paid', kind: { $in: ['renewal', 'subscription'] }, 'meta.renewedUntil': { $exists: false } },
       { status: 'paid', kind: 'renewal', 'meta.routerSyncPending': true },
       { status: 'paid', organizationId: { $ne: null }, 'meta.walletSettled': { $ne: true } },
       { status: 'paid', kind: 'org_subscription', 'meta.fulfillment': { $ne: 'done' } },
@@ -74,7 +74,7 @@ export function stuckReason(tx) {
   if (tx.status !== 'paid') return null;
   if (tx.kind === 'org_subscription') return tx.meta?.fulfillment === 'done' ? null : 'org_bill_not_applied';
   if (tx.kind === 'voucher' && tx.meta?.fulfillment !== 'done') return 'voucher_not_delivered';
-  if (tx.kind === 'renewal' && !tx.meta?.renewedUntil) return 'renewal_not_applied';
+  if ((tx.kind === 'renewal' || tx.kind === 'subscription') && !tx.meta?.renewedUntil) return 'renewal_not_applied';
   if (tx.kind === 'renewal' && tx.meta?.routerSyncPending) return 'renewal_router_sync';
   if (tx.organizationId && !tx.meta?.walletSettled) return 'wallet_not_credited';
   return null;
@@ -137,7 +137,12 @@ function formatMoney(cents, currency) {
   return `${currency || 'GHS'} ${(Math.max(0, Number(cents) || 0) / 100).toFixed(2)}`;
 }
 
-const KIND_LABEL = { voucher: 'Wi-Fi ticket', renewal: 'PPPoE renewal', org_subscription: 'Organisation bill' };
+const KIND_LABEL = {
+  voucher: 'Wi-Fi ticket',
+  renewal: 'PPPoE renewal',
+  subscription: 'Subscription renewal',
+  org_subscription: 'Organisation bill',
+};
 
 /**
  * Cron: email + SMS each organisation's admins once about payments that became stuck.
@@ -213,7 +218,7 @@ export async function retryStuckPayment(txId, { organizationId } = {}) {
   if (tx.status === 'pending') {
     await reconcilePaymentStatus(tx.clientReference);
   } else if (tx.status === 'paid') {
-    if (tx.kind === 'renewal' && !tx.meta?.renewedUntil) {
+    if ((tx.kind === 'renewal' || tx.kind === 'subscription') && !tx.meta?.renewedUntil) {
       /* A crashed attempt leaves a claim that blocks fulfilment; take it over once it is stale. */
       await Transaction.updateOne(
         {

@@ -15,7 +15,7 @@ function Status({ r }) {
   return <span className="text-slate-400">In {plural(r.daysToRenewal, 'day')}</span>;
 }
 
-const EMPTY = { customerName: '', phone: '', service: '', renewalDate: '', graceDays: '21' };
+const EMPTY = { customerName: '', phone: '', service: '', price: '', renewalDate: '', graceDays: '21' };
 const input =
   'mt-1 w-full rounded-lg border border-slate-700 bg-slate-950/60 px-3 py-2 text-sm text-white focus:border-amber-500 focus:outline-none';
 const btn = 'rounded-lg border border-slate-600 px-3 py-1.5 text-xs text-slate-200 hover:bg-slate-800 disabled:opacity-50';
@@ -26,6 +26,7 @@ export function SuperAdminSubscriptionsPage() {
   const [editing, setEditing] = useState(null); // null | 'new' | row
   const [form, setForm] = useState(EMPTY);
   const [busy, setBusy] = useState(false);
+  const [note, setNote] = useState('');
 
   const load = useCallback(() => {
     apiFetch('/api/super-admin/subscriptions')
@@ -45,6 +46,7 @@ export function SuperAdminSubscriptionsPage() {
             customerName: row.customerName,
             phone: row.phone || '',
             service: row.service || '',
+            price: row.priceCents ? String(row.priceCents / 100) : '',
             renewalDate: new Date(row.renewalDate).toISOString().slice(0, 10),
             graceDays: String(row.graceDays ?? 21),
           }
@@ -73,7 +75,7 @@ export function SuperAdminSubscriptionsPage() {
     const ok = await run(() =>
       apiFetch(isNew ? '/api/super-admin/subscriptions' : `/api/super-admin/subscriptions/${editing._id}`, {
         method: isNew ? 'POST' : 'PATCH',
-        body: JSON.stringify(form),
+        body: JSON.stringify({ ...form, priceCents: Math.round((Number(form.price) || 0) * 100) }),
       })
     );
     if (ok) setEditing(null);
@@ -87,7 +89,7 @@ export function SuperAdminSubscriptionsPage() {
         <div>
           <h1 className="text-xl font-semibold text-white">Subscription reminders</h1>
           <p className="mt-1 text-sm text-slate-400">
-            Renewal dates stay on the same day each month. You get a daily email and SMS for those due soon, in grace or overdue.
+            Renewal dates stay on the same day each month. Customers renew online with their renew link; you get a daily email and SMS for those due soon, in grace or overdue.
           </p>
         </div>
         <button
@@ -99,6 +101,7 @@ export function SuperAdminSubscriptionsPage() {
         </button>
       </div>
 
+      {note ? <p className="text-sm text-emerald-300">{note}</p> : null}
       {err && !editing && (
         <p className="rounded-lg border border-red-500/40 bg-red-500/10 px-3 py-2 text-sm text-red-200" role="alert">
           {err}
@@ -113,13 +116,14 @@ export function SuperAdminSubscriptionsPage() {
               <th className="px-4 py-2.5">Phone</th>
               <th className="px-4 py-2.5">Renewal date</th>
               <th className="px-4 py-2.5">Grace</th>
+              <th className="px-4 py-2.5 text-right">Price</th>
               <th className="px-4 py-2.5" />
             </tr>
           </thead>
           <tbody className="divide-y divide-slate-800">
             {rows.length === 0 ? (
               <tr>
-                <td colSpan={5} className="px-4 py-6 text-center text-slate-500">
+                <td colSpan={6} className="px-4 py-6 text-center text-slate-500">
                   Nothing yet. Add a customer and their renewal date.
                 </td>
               </tr>
@@ -138,6 +142,9 @@ export function SuperAdminSubscriptionsPage() {
                     </span>
                   </td>
                   <td className="px-4 py-2.5 text-slate-300">{plural(r.graceDays, 'day')}</td>
+                  <td className="px-4 py-2.5 text-right text-slate-200">
+                    {r.priceCents ? `${r.currency || 'GHS'} ${(r.priceCents / 100).toFixed(2)}` : '—'}
+                  </td>
                   <td className="px-4 py-2.5">
                     <div className="flex justify-end gap-2">
                       <button
@@ -148,6 +155,29 @@ export function SuperAdminSubscriptionsPage() {
                         onClick={() => run(() => apiFetch(`/api/super-admin/subscriptions/${r._id}/renewed`, { method: 'POST' }))}
                       >
                         Mark renewed
+                      </button>
+                      <button
+                        type="button"
+                        className={btn}
+                        disabled={busy || !r.phone || !r.priceCents}
+                        title={!r.priceCents ? 'Set a price first' : !r.phone ? 'Add a phone number first' : 'SMS the date, amount and renew link'}
+                        onClick={async () => {
+                          setNote('');
+                          if (await run(() => apiFetch(`/api/super-admin/subscriptions/${r._id}/sms-link`, { method: 'POST' }))) {
+                            setNote(`Renew link sent to ${r.customerName}.`);
+                          }
+                        }}
+                      >
+                        SMS link
+                      </button>
+                      <button
+                        type="button"
+                        className={btn}
+                        disabled={!r.renewUrl}
+                        title={r.renewUrl}
+                        onClick={() => navigator.clipboard?.writeText(r.renewUrl).then(() => setNote(`Renew link for ${r.customerName} copied.`))}
+                      >
+                        Copy link
                       </button>
                       <button type="button" className={btn} disabled={busy} onClick={() => open(r)}>
                         Edit
@@ -217,6 +247,11 @@ export function SuperAdminSubscriptionsPage() {
               <option value="Ticket subscription" />
               <option value="Remote access" />
             </datalist>
+          </label>
+          <label className="block text-sm text-slate-300">
+            Price per month (GHS)
+            <input className={input} type="number" min="0" step="0.01" value={form.price} onChange={set('price')} />
+            <span className="mt-1 block text-xs text-slate-500">What the customer pays when they renew online.</span>
           </label>
           <label className="block text-sm text-slate-300">
             Renewal date
