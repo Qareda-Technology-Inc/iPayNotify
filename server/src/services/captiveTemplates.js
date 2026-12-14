@@ -314,18 +314,20 @@ export function formatDataCap(bytes) {
 }
 
 /**
- * Plan line under the name on the login page and the buy page: duration, then the data cap
- * ("1 day · 2 GB") or "Unlimited" when there is none ("2 hrs online · Unlimited").
+ * Plan line under the name on the login page and the buy page. A capped plan shows only its
+ * data ("2 GB"); an uncapped one shows its duration and "Unlimited" ("2 hrs online · Unlimited").
  * Speed and devices stay off.
  */
 export function planDetail(p) {
+  const cap = formatDataCap(p.dataLimitBytes);
+  if (cap) return cap;
   const paused = p.ticketDurationType === 'paused';
   const time = paused
     ? formatSeconds(p.pausedSeconds ?? p.timeLimitSeconds)
     : formatSeconds(p.elapsedSeconds);
   const parts = [];
   if (time) parts.push(paused ? `${time} online` : time);
-  parts.push(formatDataCap(p.dataLimitBytes) || 'Unlimited');
+  parts.push('Unlimited');
   return parts.join(' · ');
 }
 

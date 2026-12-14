@@ -86,20 +86,19 @@ describe('plan details on the login page', () => {
     expect(planDetail({ name: 'No time limit' })).toBe('Unlimited');
   });
 
-  it('shows how much data a capped plan has, instead of Unlimited', () => {
-    expect(planDetail({ ...unlimited, dataLimitBytes: 2147483648 })).toBe('1 day · 2 GB');
-    expect(planDetail({ ...unlimited, dataLimitBytes: 1.5 * 1073741824 })).toBe('1 day · 1.5 GB');
-    expect(planDetail({ elapsedSeconds: 3600, dataLimitBytes: 524288000 })).toBe('1 hr · 500 MB');
-    expect(planDetail({ ticketDurationType: 'paused', pausedSeconds: 7200, dataLimitBytes: 1073741824 })).toBe(
-      '2 hrs online · 1 GB'
-    );
+  it('shows only the data on a capped plan, without the duration', () => {
+    expect(planDetail({ ...unlimited, dataLimitBytes: 2147483648 })).toBe('2 GB');
+    expect(planDetail({ ...unlimited, dataLimitBytes: 1.5 * 1073741824 })).toBe('1.5 GB');
+    expect(planDetail({ elapsedSeconds: 3600, dataLimitBytes: 524288000 })).toBe('500 MB');
+    expect(planDetail({ ticketDurationType: 'paused', pausedSeconds: 7200, dataLimitBytes: 1073741824 })).toBe('1 GB');
     expect(planDetail({ dataLimitBytes: 104857600 })).toBe('100 MB');
   });
 
   it.each(LOGIN_THEMES.map((t) => t.id))('%s shows the cap on a capped plan', (id) => {
     const capped = { ...unlimited, _id: 'p2', name: 'Day 2GB', dataLimitBytes: 2147483648 };
     const html = renderLoginPage({ ...base, plans: [unlimited, capped], designId: id, mode: 'router' });
-    expect(html).toContain('1 day · 2 GB');
+    expect(html).toContain('2 GB');
+    expect(html).not.toContain('1 day · 2 GB');
     expect(html).toContain('1 day · Unlimited');
     expect(html).not.toMatch(/Mbps|devices/);
   });

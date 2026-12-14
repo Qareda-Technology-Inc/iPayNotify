@@ -48,7 +48,8 @@ function cardContext(v, opts) {
     title: opts.title,
     code: spacedCode(v.code),
     pkg: String(pkg),
-    detail: [time, data].filter(Boolean).join(' · '),
+    /* A capped ticket shows only its data ("1 GB"); an uncapped one shows its time. */
+    detail: data || time,
     price: opts.showPrice === false ? '' : formatPrice(pkgDoc || v),
     venue,
   };
