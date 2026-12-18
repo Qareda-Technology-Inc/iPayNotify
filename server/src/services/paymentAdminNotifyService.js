@@ -1,6 +1,6 @@
 import mongoose from 'mongoose';
 import { sendSmtpMail } from '../integrations/mail.js';
-import { Admin, Organization, PlanPackage, PppoeAccount, User } from '../models/index.js';
+import { Admin, Organization, PlanPackage, PppoeAccount, Router, User } from '../models/index.js';
 import { config } from '../config.js';
 import { buildPaymentSuccessAdminEmail } from '../templates/email/transactional.js';
 import { resolveOrgBilling } from './orgBillingService.js';
@@ -86,10 +86,18 @@ export async function notifyTransactionPaidAdminEmail(tx, context = {}) {
     const pkg = await PlanPackage.findById(tx.packageId).select('name').lean();
     packageName = pkg?.name || '';
   }
-  if (!secretName && tx.pppoeAccountId) {
-    const acc = await PppoeAccount.findById(tx.pppoeAccountId).select('secretName paidUntil').lean();
-    secretName = acc?.secretName || '';
+  /* Site: the router the ticket was bought at, or the PPPoE line's router. */
+  let siteRouterId = tx.meta?.routerId || context.routerId || null;
+  if (tx.pppoeAccountId && (!secretName || !paidUntil || !siteRouterId)) {
+    const acc = await PppoeAccount.findById(tx.pppoeAccountId).select('secretName paidUntil routerId').lean();
+    if (!secretName) secretName = acc?.secretName || '';
     if (!paidUntil && acc?.paidUntil) paidUntil = acc.paidUntil;
+    if (!siteRouterId) siteRouterId = acc?.routerId || null;
+  }
+  let siteName = '';
+  if (siteRouterId && mongoose.isValidObjectId(String(siteRouterId))) {
+    const r = await Router.findById(String(siteRouterId)).select('name comment host').lean();
+    siteName = String(r?.name || r?.comment || r?.host || '').trim();
   }
   if (!customerName && tx.userId) {
     const u = await User.findById(tx.userId).select('fullName').lean();
@@ -121,9 +129,8 @@ export async function notifyTransactionPaidAdminEmail(tx, context = {}) {
     packageName,
     secretName,
     voucherCode,
+    siteName,
     paidUntilLabel,
-    clientReference: tx.clientReference,
-    providerReference: tx.providerReference,
     appUrl: config.publicAppUrl,
   });
 

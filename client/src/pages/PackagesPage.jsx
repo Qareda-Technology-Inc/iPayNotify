@@ -99,7 +99,11 @@ function packageToForm(row) {
   base.activeProfile = row.activeProfile || (kind === 'remote_access' ? 'n/a' : 'default');
 
   if (kind === 'hotspot') {
-    const type = row.ticketDurationType === 'paused' ? 'paused' : 'elapsed';
+    const dataOnly =
+      row.ticketDurationType !== 'paused' &&
+      !(Number(row.elapsedSeconds) > 0) &&
+      Number(row.dataLimitBytes) > 0;
+    const type = row.ticketDurationType === 'paused' ? 'paused' : dataOnly ? 'data' : 'elapsed';
     const elapsed = secondsToDhms(row.elapsedSeconds);
     const paused = secondsToDhms(row.pausedSeconds ?? row.timeLimitSeconds);
     base.ticketDurationType = type;
@@ -286,7 +290,9 @@ export function PackagesPage() {
     };
 
     if (selectedKind === 'hotspot') {
-      const type = form.ticketDurationType === 'paused' ? 'paused' : 'elapsed';
+      const type = ['paused', 'data'].includes(form.ticketDurationType)
+        ? form.ticketDurationType
+        : 'elapsed';
       const elapsed = dhmsToSeconds(form.elapsedDays, form.elapsedHours, form.elapsedMinutes);
       const paused = dhmsToSeconds(form.pausedDays, form.pausedHours, form.pausedMinutes);
       if (type === 'elapsed' && elapsed <= 0) {
@@ -302,12 +308,16 @@ export function PackagesPage() {
       const up = Number(form.speedUpMbps);
       const down = Number(form.speedDownMbps);
       const mb = Number(form.dataLimitMb);
+      if (type === 'data' && !(Number.isFinite(mb) && mb > 0)) {
+        throw new Error('Set a total data limit (MB) for a data-only package.');
+      }
       const pinLength = Math.min(10, Math.max(4, Math.floor(Number(form.pinLength) || 6)));
 
       payload.activeProfile = profileNameFromPackageName(form.name);
       payload.syncRouterId = form.syncRouterId;
       payload.usersPerTicket = users;
-      payload.ticketDurationType = type;
+      /* Data-only is stored as elapsed time with no time set: no clock, the router's byte cap ends it. */
+      payload.ticketDurationType = type === 'paused' ? 'paused' : 'elapsed';
       payload.codeType = form.codeType === 'user_pass' ? 'user_pass' : 'pin';
       payload.pinLength = pinLength;
       payload.speedUpMbps = Number.isFinite(up) && up > 0 ? up : null;
@@ -319,6 +329,11 @@ export function PackagesPage() {
         payload.timeLimitSeconds = null;
         payload.durationAmount = Math.max(1, Math.round(elapsed / 60));
         payload.durationUnit = 'minute';
+      } else if (type === 'data') {
+        payload.elapsedSeconds = null;
+        payload.pausedSeconds = null;
+        payload.timeLimitSeconds = null;
+        payload.durationAmount = null;
       } else {
         payload.pausedSeconds = paused;
         payload.timeLimitSeconds = paused;
@@ -470,7 +485,9 @@ export function PackagesPage() {
   }, [list, selectedKind]);
 
   const selectedMeta = KIND_OPTIONS.find((k) => k.kind === selectedKind);
-  const durationType = form?.ticketDurationType === 'paused' ? 'paused' : 'elapsed';
+  const durationType = ['paused', 'data'].includes(form?.ticketDurationType)
+    ? form.ticketDurationType
+    : 'elapsed';
   const isEditing = Boolean(editingId);
 
   return (
@@ -729,10 +746,16 @@ export function PackagesPage() {
                       >
                         <option value="elapsed">Elapsed time</option>
                         <option value="paused">Paused time</option>
+                        <option value="data">No time limit (data only)</option>
                       </select>
                     </label>
 
-                    {durationType === 'elapsed' ? (
+                    {durationType === 'data' ? (
+                      <p className="text-xs text-slate-500">
+                        No time limit. The code works until its data is used up, so set a total
+                        data limit below. Unused codes never expire.
+                      </p>
+                    ) : durationType === 'elapsed' ? (
                       <DurationPicker
                         label="Elapsed time"
                         hint="Starts at the first login. The router disconnects the device when this time is up, even if they stay online."
@@ -1033,10 +1056,12 @@ export function PackagesPage() {
                                 <span className="block">
                                   Paused {formatSeconds(p.pausedSeconds ?? p.timeLimitSeconds)}
                                 </span>
-                              ) : (
+                              ) : Number(p.elapsedSeconds) > 0 ? (
                                 <span className="block">
                                   Elapsed {formatSeconds(p.elapsedSeconds)}
                                 </span>
+                              ) : (
+                                <span className="block">No time limit</span>
                               )}
                               {p.dataLimitBytes ? (
                                 <span className="block">{formatDataLimit(p.dataLimitBytes)}</span>

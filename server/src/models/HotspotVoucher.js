@@ -30,7 +30,7 @@ const hotspotVoucherSchema = new mongoose.Schema(
     validUntil: { type: Date },
     /** First time this code appeared in /ip/hotspot/active. */
     usedAt: { type: Date },
-    /** MAC locked to this voucher after first activation. */
+    /** MAC of the first device that used this ticket (shown to admins; the ticket is not tied to it). */
     lockedMac: { type: String, trim: true, default: '' },
     /** Last reconcile snapshot from MikroTik hotspot user / active. */
     lastSeenAt: { type: Date },

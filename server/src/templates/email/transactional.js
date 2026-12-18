@@ -155,32 +155,39 @@ export function buildAdminInviteEmail(p) {
 export function buildPaymentSuccessAdminEmail(p) {
   const brand = String(p.brand || 'QareFi Billing').trim();
   const kind = String(p.kind || 'payment').trim();
-  const kindLabel = kind === 'voucher' ? 'Hotspot voucher' : kind === 'renewal' ? 'PPPoE renewal' : 'Payment';
+  const kindLabel =
+    kind === 'voucher'
+      ? 'Hotspot ticket'
+      : kind === 'renewal'
+        ? 'PPPoE renewal'
+        : kind === 'subscription'
+          ? 'Subscription renewal'
+          : 'Payment';
   const amountLabel = String(p.amountLabel || '').trim() || '—';
   const customerPhone = String(p.customerPhone || '').trim() || '—';
-  const customerName = String(p.customerName || '').trim() || '—';
+  const customerName = String(p.customerName || '').trim();
   const packageName = String(p.packageName || '').trim() || '—';
   const secretName = String(p.secretName || '').trim();
   const voucherCode = String(p.voucherCode || '').trim();
+  const siteName = String(p.siteName || '').trim();
   const paidUntilLabel = String(p.paidUntilLabel || '').trim();
-  const clientReference = String(p.clientReference || '').trim() || '—';
-  const providerReference = String(p.providerReference || '').trim();
   const appUrl = String(p.appUrl || '').trim();
 
-  const subject = `${brand} — ${kindLabel} paid (${amountLabel})`;
+  const subject = `${brand} — ${kindLabel} paid (${amountLabel})${siteName ? ` at ${siteName}` : ''}`;
 
-  const detailLines = [
-    `Type: ${kindLabel}`,
-    `Amount: ${amountLabel}`,
-    `Customer: ${customerName}`,
-    `Phone: ${customerPhone}`,
-    `Package: ${packageName}`,
-    secretName ? `PPPoE username: ${secretName}` : null,
-    voucherCode ? `Voucher code: ${voucherCode}` : null,
-    paidUntilLabel ? `Paid until: ${paidUntilLabel}` : null,
-    `Client reference: ${clientReference}`,
-    providerReference ? `Provider reference: ${providerReference}` : null,
+  /* [label, value]; rows without a value are left out. */
+  const details = [
+    ['Type', kindLabel],
+    ['Amount', amountLabel],
+    ['Site', siteName || '—'],
+    ['Package', packageName],
+    voucherCode ? ['Voucher code', voucherCode] : null,
+    secretName ? ['PPPoE username', secretName] : null,
+    paidUntilLabel ? ['Paid until', paidUntilLabel] : null,
+    ['Phone', customerPhone],
+    customerName ? ['Customer', customerName] : null,
   ].filter(Boolean);
+  const detailLines = details.map(([label, value]) => `${label}: ${value}`);
 
   const text = [`${brand}`, '', 'Payment received and fulfilled.', '', ...detailLines, appUrl ? `\nDashboard: ${appUrl}` : '']
     .filter(Boolean)
@@ -192,23 +199,14 @@ export function buildPaymentSuccessAdminEmail(p) {
   const innerHtml = `
     <p style="margin:0 0 16px;">A customer payment was received and fulfilled.</p>
     <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="font-size:14px;">
-      ${row('Type', kindLabel)}
-      ${row('Amount', amountLabel)}
-      ${row('Customer', customerName)}
-      ${row('Phone', customerPhone)}
-      ${row('Package', packageName)}
-      ${secretName ? row('PPPoE username', secretName) : ''}
-      ${voucherCode ? row('Voucher code', voucherCode) : ''}
-      ${paidUntilLabel ? row('Paid until', paidUntilLabel) : ''}
-      ${row('Client reference', clientReference)}
-      ${providerReference ? row('Provider reference', providerReference) : ''}
+      ${details.map(([label, value]) => row(label, value)).join('\n      ')}
     </table>
   `.trim();
 
   const html = wrapTransactionalHtml({
     brand,
     title: `${kindLabel} paid`,
-    preheader: `${amountLabel} · ${customerPhone}`,
+    preheader: `${amountLabel} · ${siteName ? `${siteName} · ` : ''}${customerPhone}`,
     innerHtml,
     footerText: appUrl ? `Dashboard: ${appUrl}` : '',
   });

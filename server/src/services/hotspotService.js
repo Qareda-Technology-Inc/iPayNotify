@@ -97,11 +97,7 @@ export async function recordHotspotLoginEvent({ key, code, mac }) {
         mac: voucher.lockedMac,
         validUntil: voucher.validUntil,
       });
-      if (voucher.lockedMac) {
-        await hs.setHotspotUserMacAndComment(api, voucher.code, voucher.lockedMac, comment);
-      } else {
-        await hs.setHotspotUserComment(api, voucher.code, comment);
-      }
+      await hs.setHotspotUserCommentAnyDevice(api, voucher.code, comment);
       if (voucher.timeLimitSeconds) {
         await hs.setHotspotUserLimitUptime(api, voucher.code, voucher.timeLimitSeconds);
       }
@@ -188,6 +184,7 @@ export async function pushHotspotPackageProfile(pkg, router) {
       sharedUsers: pkg.usersPerTicket,
       onLogin,
       macCookieSeconds: macCookieSecondsFor(pkg),
+      keepaliveSeconds: TICKET_KEEPALIVE_SECONDS,
     });
     return { ...result, profileName };
   });
@@ -336,6 +333,12 @@ export function pausedSecondsFromPackage(pkg) {
 const MAX_MAC_COOKIE_SECONDS = 90 * 86400;
 
 /**
+ * A device the router cannot reach for this long is logged out. With one device per ticket, the
+ * customer can then log in again from any phone (or the same phone with a new Wi-Fi address).
+ */
+export const TICKET_KEEPALIVE_SECONDS = 120;
+
+/**
  * How long a phone is let back in without its code: the plan's wall-clock length, or 30 days for
  * online-time plans (they can last a long time). Expired codes are removed with their cookies.
  */
@@ -385,12 +388,6 @@ export async function syncVoucherToRouter(voucher) {
       speedDownMbps: voucher.speedDownMbps,
       speedUpMbps: voucher.speedUpMbps,
     });
-    /* Re-apply MAC lock if already activated */
-    if (voucher.lockedMac) {
-      await hs.setHotspotUserMacAndComment(api, voucher.code, voucher.lockedMac, comment).catch(
-        () => {}
-      );
-    }
     if (voucher.codeType !== 'user_pass') voucher.password = '';
     voucher.mikrotikInternalId = row?.['.id'] || row?.id || undefined;
     await voucher.save();
@@ -429,6 +426,7 @@ async function pushVoucherBatchToRouter(vouchers, router, pkg) {
       comment: `QareFi-${pkg.name || profileName}`,
       onLogin,
       macCookieSeconds: macCookieSecondsFor(pkg),
+      keepaliveSeconds: TICKET_KEEPALIVE_SECONDS,
     });
 
     const userFor = (voucher) => ({
@@ -1123,6 +1121,7 @@ export async function reconcileHotspotVoucherUsage(organizationId) {
     routers: routerIds.length,
     markedUsed: 0,
     macLocked: 0,
+    macUnlocked: 0,
     updatedBytes: 0,
     exhausted: 0,
     kicked: 0,
@@ -1250,16 +1249,20 @@ export async function reconcileHotspotVoucherUsage(organizationId) {
                 mac: v.lockedMac,
                 validUntil: v.validUntil,
               });
-              if (v.lockedMac) {
-                await hs.setHotspotUserMacAndComment(api, v.code, v.lockedMac, comment);
-              } else {
-                await hs.setHotspotUserComment(api, v.code, comment);
-              }
+              await hs.setHotspotUserCommentAnyDevice(api, v.code, comment);
             } catch (e) {
               summary.errors.push({
                 id: String(v._id),
-                message: `activate lock: ${e.message}`,
+                message: `activate: ${e.message}`,
               });
+            }
+          } else if (hs.hotspotUserMacLocked(userRow)) {
+            /* Tickets locked to one phone by older versions: let them log in from any device. */
+            try {
+              await hs.unlockHotspotUserMac(api, v.code);
+              summary.macUnlocked++;
+            } catch (e) {
+              summary.errors.push({ id: String(v._id), message: `unlock: ${e.message}` });
             }
           }
 

@@ -199,6 +199,9 @@ export async function upsertHotspotUserProfile(api, profileName, opts = {}) {
   const onLogin = String(opts.onLogin || '').trim();
   /* How long a phone is let back in without the code (MAC cookie); the ticket's own limits still apply. */
   const macCookie = formatLimitUptime(opts.macCookieSeconds);
+  /* A phone that left (out of range, power cut) is logged out after this, so the code is free for
+   * the customer's next login instead of "no more sessions are allowed". */
+  const keepalive = formatLimitUptime(opts.keepaliveSeconds);
 
   if (typeof api?.execCli === 'function') {
     /* Profile first (quoted name — `10MIN` unquoted can be read as a number/time), then speed,
@@ -271,6 +274,17 @@ export async function upsertHotspotUserProfile(api, profileName, opts = {}) {
       }
     }
 
+    if (present && keepalive) {
+      try {
+        await run(
+          `/ip hotspot user profile set [find where name=${findLit}] keepalive-timeout=${keepalive}`,
+          'Hotspot profile keepalive-timeout'
+        );
+      } catch (e) {
+        console.error('[hotspot] keepalive-timeout not set', name, e?.message || e);
+      }
+    }
+
     const ok = present;
     let applied = null;
     if (ok && rateLimit) {
@@ -327,6 +341,7 @@ export async function upsertHotspotUserProfile(api, profileName, opts = {}) {
     ...(shared ? { 'shared-users': shared } : {}),
     ...(onLogin ? { 'on-login': onLogin } : {}),
     ...(macCookie ? { 'add-mac-cookie': 'yes', 'mac-cookie-timeout': macCookie } : {}),
+    ...(keepalive ? { 'keepalive-timeout': keepalive } : {}),
   };
   if (exists) {
     const row = rows.find((r) => String(r.name || '').trim() === name);
@@ -607,29 +622,43 @@ export async function setHotspotUserComment(api, username, comment) {
   ]);
 }
 
+/** Router value meaning "any device": the user is not tied to one MAC address. */
+export const ANY_MAC = '00:00:00:00:00:00';
+
+/** True when the router has this hotspot user tied to one MAC address. */
+export function hotspotUserMacLocked(row) {
+  const mac = String(row?.['mac-address'] || '').trim().toUpperCase();
+  return Boolean(mac) && mac !== ANY_MAC;
+}
+
 /**
- * Lock hotspot user to a MAC after the first login.
- * Sets mac-address + comment in one CLI call when possible.
+ * Set a ticket's comment and let it log in from any device. Tickets are never tied to the first
+ * phone's MAC (phones change their Wi-Fi address); `shared-users` on the profile limits how many
+ * devices use a code at the same time. Also clears the MAC lock older versions set.
  */
-export async function setHotspotUserMacAndComment(api, username, mac, comment) {
-  const nameLit = rosFindLit(username);
-  const macLit = cliEscapeValue(mac);
-  const commentLit = cliEscapeValue(comment);
+export async function setHotspotUserCommentAnyDevice(api, username, comment) {
   if (typeof api?.execCli === 'function') {
     const out = await api.execCli(
-      `/ip hotspot user set [find where name=${nameLit}] mac-address=${macLit} comment=${commentLit}`
+      `/ip hotspot user set [find where name=${rosFindLit(username)}] mac-address=${ANY_MAC} comment=${cliEscapeValue(comment)}`
     );
-    assertCliOk(out, 'Hotspot user mac/comment set');
+    assertCliOk(out, 'Hotspot user comment set');
     return out;
   }
   const row = await findHotspotUserByName(api, username);
   if (!row?.['.id']) return null;
-  return api.write([
-    '/ip/hotspot/user/set',
-    `=.id=${row['.id']}`,
-    `=mac-address=${mac}`,
-    `=comment=${comment}`,
-  ]);
+  return api.write(['/ip/hotspot/user/set', `=.id=${row['.id']}`, `=mac-address=${ANY_MAC}`, `=comment=${comment}`]);
+}
+
+/** Let a ticket log in from any device again (removes a MAC lock), keeping everything else. */
+export async function unlockHotspotUserMac(api, username) {
+  if (typeof api?.execCli === 'function') {
+    const out = await api.execCli(`/ip hotspot user set [find where name=${rosFindLit(username)}] mac-address=${ANY_MAC}`);
+    assertCliOk(out, 'Hotspot user MAC unlock');
+    return out;
+  }
+  const row = await findHotspotUserByName(api, username);
+  if (!row?.['.id']) return null;
+  return api.write(['/ip/hotspot/user/set', `=.id=${row['.id']}`, `=mac-address=${ANY_MAC}`]);
 }
 
 export async function printHotspotUsers(api) {
