@@ -1,6 +1,7 @@
 import { Routes, Route, Navigate } from 'react-router-dom';
 import { AdminShell } from '../layout/AdminShell.jsx';
 import { DashboardHome } from '../pages/DashboardHome.jsx';
+import { AnalyticsPage } from '../pages/AnalyticsPage.jsx';
 import { PaymentsPage } from '../pages/PaymentsPage.jsx';
 import { WalletPage } from '../pages/WalletPage.jsx';
 import { SuperAdminWithdrawalsPage } from '../pages/SuperAdminWithdrawalsPage.jsx';
@@ -39,6 +40,14 @@ export function Dashboard({ onSignOut }) {
           element={
             <RoleGate allow={['super_admin', 'org_admin', 'org_staff', 'ticket_manager']}>
               <DashboardHome />
+            </RoleGate>
+          }
+        />
+        <Route
+          path="analytics"
+          element={
+            <RoleGate allow={['super_admin', 'org_admin']}>
+              <AnalyticsPage />
             </RoleGate>
           }
         />

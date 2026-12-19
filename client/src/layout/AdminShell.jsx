@@ -52,6 +52,7 @@ function headerTitleForPath(pathname) {
   const p = pathname.replace(/\/$/, '') || '/';
   if (p === '/') return 'Dashboard';
   const exact = {
+    '/analytics': 'Analytics',
     '/users/customers': 'Customers',
     '/users/active': 'Active users',
     '/tickets/sellers': 'Sellers',
@@ -240,6 +241,7 @@ export function AdminShell({ onSignOut }) {
         <nav className="flex-1 overflow-y-auto px-2 py-4">
           <NavGroup title="Tenant">
             <SideLink to="/">Dashboard</SideLink>
+            {isSuper || adminRole === 'org_admin' ? <SideLink to="/analytics">Analytics</SideLink> : null}
             <SideLink to="/org/settings">Organisation</SideLink>
             {orgBilling ? (
               <SideLink to="/org/billing" accent={!orgBilling.enabled || orgBilling.status === 'active' ? 'indigo' : 'amber'}>

@@ -948,6 +948,7 @@ export function TicketsPage() {
                   <th className="px-3 py-3 font-medium">Router</th>
                   <th className="px-3 py-3 font-medium">Status</th>
                   <th className="px-3 py-3 font-medium">Usage</th>
+                  <th className="px-3 py-3 font-medium" title="First time a customer logged in with it">Activated</th>
                   <th className="px-3 py-3 font-medium">Valid until</th>
                   <th className="px-3 py-3 font-medium">Created</th>
                   <th className="px-3 py-3" />
@@ -956,7 +957,7 @@ export function TicketsPage() {
               <tbody className="divide-y divide-slate-800 bg-slate-950/50">
                 {items.length === 0 ? (
                   <tr>
-                    <td colSpan={9} className="px-4 py-10 text-center text-slate-500">
+                    <td colSpan={10} className="px-4 py-10 text-center text-slate-500">
                       {listLoading
                         ? 'Loading…'
                         : isUsers
@@ -1022,6 +1023,9 @@ export function TicketsPage() {
                           {v.bytesIn || v.bytesOut
                             ? `↓ ${formatBytes(v.bytesIn)} · ↑ ${formatBytes(v.bytesOut)}`
                             : '—'}
+                        </td>
+                        <td className="px-3 py-2 text-xs text-slate-300">
+                          {v.usedAt ? formatDate(v.usedAt) : <span className="text-slate-500">Not yet</span>}
                         </td>
                         <td className="px-3 py-2 text-xs text-slate-500">
                           {v.validUntil ? formatDate(v.validUntil) : st === 'unused' ? 'Starts at first login' : '—'}
