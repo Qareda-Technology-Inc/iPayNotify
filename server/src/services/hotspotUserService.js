@@ -161,9 +161,10 @@ export async function createHotspotUser({
     password: pass,
     customerName,
     customerPhone,
+    /* Created only when the router is reachable and takes the user, so no sale is recorded for a user the router lacks. */
+    requireRouter: true,
   });
   const voucher = created[0];
-  /* Saved even when the router is offline; "Sync" on the row pushes it later. */
   const routerError = created.routerPush?.failed?.[0]?.error || created.routerPush?.error || undefined;
   const price = amount ?? (await planPriceAtSite(pkg, router._id));
   const tx = await recordSale(voucher, pkg, { action: 'create', amountCents: price, adminEmail, password: pass });

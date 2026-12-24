@@ -665,6 +665,44 @@ export async function printHotspotUsers(api) {
   return normalizePrintRows(await api.write('/ip/hotspot/user/print'));
 }
 
+/** Router-side script that prints every hotspot user name on its own line, then `QFEND`. */
+export const HOTSPOT_USER_NAMES_SCRIPT =
+  ':foreach i in=[/ip hotspot user find] do={:put ("QFU " . [/ip hotspot user get $i name])}; :put "QFEND"';
+
+/**
+ * Names of all hotspot users on the router, upper-cased. Over SSH this asks the router to print
+ * one name per line, so the answer does not depend on guessing the print format (a wrong guess
+ * reads as "no users" and the same tickets are pushed again and again). Falls back to print.
+ * @returns {Promise<Set<string>>}
+ */
+export async function listHotspotUserNames(api) {
+  if (typeof api?.execCli === 'function') {
+    try {
+      const out = String((await api.execCli(HOTSPOT_USER_NAMES_SCRIPT)) || '');
+      if (out.includes('QFEND')) {
+        const names = new Set();
+        for (const raw of out.split(/\r?\n/)) {
+          const line = raw.trim();
+          if (line.startsWith('QFU ')) {
+            const name = line.slice(4).trim().toUpperCase();
+            if (name) names.add(name);
+          }
+        }
+        return names;
+      }
+      console.warn('[hotspot] user name list did not finish, using print:', out.slice(0, 200));
+    } catch (e) {
+      console.warn('[hotspot] user name list failed, using print:', String(e?.message || e).slice(0, 200));
+    }
+  }
+  const names = new Set();
+  for (const row of await printHotspotUsers(api)) {
+    const name = String(row.name || '').trim().toUpperCase();
+    if (name) names.add(name);
+  }
+  return names;
+}
+
 /** Logged-in hotspot sessions (captive portal). */
 export async function printHotspotActive(api) {
   return normalizePrintRows(await api.write('/ip/hotspot/active/print'));

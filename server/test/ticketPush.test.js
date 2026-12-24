@@ -8,10 +8,15 @@ const router = vi.hoisted(() => ({
   latencyMs: 300,
   users: new Map(),
   reject: new Set(),
+  /* Router answers "ok" to adds but keeps nothing (the case seen in the field). */
+  swallow: false,
+  offline: false,
   cliCalls: [],
   reset() {
     this.users.clear();
     this.reject.clear();
+    this.swallow = false;
+    this.offline = false;
     this.cliCalls.length = 0;
   },
 }));
@@ -22,18 +27,21 @@ vi.mock('../src/mikrotik/routeros.js', async (importOriginal) => {
     async execCli(line) {
       router.cliCalls.push(line);
       await sleep(router.latencyMs);
+      if (line.includes(':put "QFEND"')) {
+        return [...router.users.keys()].map((n) => `QFU ${n}`).concat('QFEND').join('\n');
+      }
       if (line.includes(':put "QFDONE"')) {
         const errs = [];
         for (const m of line.matchAll(/:do \{\/ip hotspot user add name=(\S+) /g)) {
           if (router.reject.has(m[1])) errs.push(`QFERR ${m[1]}`);
-          else router.users.set(m[1], true);
+          else if (!router.swallow) router.users.set(m[1], true);
         }
         return `${errs.join('\n')}\nQFDONE\n`;
       }
       const single = line.match(/^\/ip hotspot user add name=(\S+) /);
       if (single) {
         if (router.reject.has(single[1])) throw new Error('failure: rejected by router');
-        router.users.set(single[1], true);
+        if (!router.swallow) router.users.set(single[1], true);
       }
       return '';
     },
@@ -44,7 +52,10 @@ vi.mock('../src/mikrotik/routeros.js', async (importOriginal) => {
   };
   return {
     ...(await importOriginal()),
-    withRouterMikrotik: async (_router, fn) => fn(api),
+    withRouterMikrotik: async (_router, fn) => {
+      if (router.offline) throw new Error('WireGuard jump: VPS cannot reach 10.66.54.9:22 (no answer through the tunnel).');
+      return fn(api);
+    },
   };
 });
 
@@ -127,5 +138,111 @@ describe('generating tickets', () => {
     expect(vouchers).toHaveLength(500);
     expect(await HotspotVoucher.countDocuments({ routerId: site._id })).toBe(500);
     expect(new Set(vouchers.map((v) => v.code)).size).toBe(500);
+  });
+});
+
+describe('syncing saved tickets to a router', () => {
+  let org;
+  let site;
+  let pkg;
+
+  beforeEach(async () => {
+    router.reset();
+    router.latencyMs = 1;
+    org = await createOrg();
+    site = await createRouter(org);
+    pkg = await createHotspotPackage(org, { elapsedSeconds: 86400 });
+  });
+
+  const saveOffline = (count) =>
+    generateVouchers({ count, packageId: pkg._id, routerId: site._id, organizationId: org._id, pushToRouter: false });
+
+  it('adds 500 tickets made while the router was offline, 200 per call, and never counts past 500', async () => {
+    const { syncRouterVouchers } = await import('../src/services/hotspotService.js');
+    await saveOffline(500);
+    const check = await syncRouterVouchers({ routerId: site._id, dryRun: true });
+    expect(check).toMatchObject({ unusedInSystem: 500, onRouter: 0, missing: 500 });
+
+    let total = 0;
+    for (let i = 0; i < 10; i++) {
+      const r = await syncRouterVouchers({ routerId: site._id });
+      total += r.pushed;
+      if (!r.remaining || !r.pushed) break;
+    }
+    expect(total).toBe(500);
+    expect(router.users.size).toBe(500);
+    expect(await syncRouterVouchers({ routerId: site._id, dryRun: true })).toMatchObject({ onRouter: 500, missing: 0 });
+  });
+
+  it('reports 0 added, with a reason, when the router accepts adds but keeps nothing', async () => {
+    const { syncRouterVouchers } = await import('../src/services/hotspotService.js');
+    await saveOffline(5);
+    router.swallow = true;
+    const r = await syncRouterVouchers({ routerId: site._id });
+    expect(r.pushed).toBe(0);
+    expect(r.remaining).toBe(5);
+    expect(r.failed).toHaveLength(5);
+    expect(r.failed[0].error).toMatch(/not on the router afterwards/);
+  });
+});
+
+describe('creating tickets only on a reachable router', () => {
+  let org;
+  let site;
+  let pkg;
+
+  beforeEach(async () => {
+    router.reset();
+    router.latencyMs = 1;
+    org = await createOrg();
+    site = await createRouter(org);
+    pkg = await createHotspotPackage(org, { elapsedSeconds: 86400 });
+  });
+
+  const create = (count) =>
+    generateVouchers({
+      count,
+      packageId: pkg._id,
+      routerId: site._id,
+      organizationId: org._id,
+      pushToRouter: true,
+      requireRouter: true,
+    });
+
+  it('creates nothing when the router is offline', async () => {
+    router.offline = true;
+    await expect(create(500)).rejects.toMatchObject({ status: 503, code: 'ROUTER_UNREACHABLE' });
+    expect(await HotspotVoucher.countDocuments({ routerId: site._id })).toBe(0);
+  });
+
+  it('keeps only the tickets the router took', async () => {
+    const { previewVouchers } = await import('../src/services/hotspotService.js');
+    const preview = await previewVouchers({ count: 3, packageId: pkg._id, routerId: site._id, organizationId: org._id });
+    const { codes } = preview;
+    router.reject.add(codes[1]);
+    const kept = await generateVouchers({
+      count: 3,
+      codes,
+      packageId: pkg._id,
+      routerId: site._id,
+      organizationId: org._id,
+      pushToRouter: true,
+      requireRouter: true,
+    });
+    expect(kept.map((v) => v.code)).toEqual([codes[0], codes[2]]);
+    expect(await HotspotVoucher.countDocuments({ routerId: site._id })).toBe(2);
+    expect(await HotspotVoucher.countDocuments({ code: codes[1] })).toBe(0);
+  });
+
+  it('creates nothing and says why when the router rejects every ticket', async () => {
+    router.swallow = false;
+    const orig = router.reject;
+    router.reject = { has: () => true, add() {}, clear() {} };
+    try {
+      await expect(create(3)).rejects.toMatchObject({ status: 502 });
+    } finally {
+      router.reject = orig;
+    }
+    expect(await HotspotVoucher.countDocuments({ routerId: site._id })).toBe(0);
   });
 });

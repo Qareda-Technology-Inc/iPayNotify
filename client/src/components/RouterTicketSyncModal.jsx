@@ -73,7 +73,9 @@ export function RouterTicketSyncModal({ open, onClose, routers, initialRouterId,
         total.failed = r.failed || [];
         total.skippedNoPlan = r.skippedNoPlan || 0;
         setProgress({ ...total });
-        if (!r.remaining || !r.pushed) break;
+        /* Stop when done, when a round added nothing, or once the starting count is reached:
+         * looping on a router that keeps reporting the same missing tickets only re-adds them. */
+        if (!r.remaining || !r.pushed || (total.target && total.pushed >= total.target)) break;
       }
       onSynced?.();
     } catch (e) {

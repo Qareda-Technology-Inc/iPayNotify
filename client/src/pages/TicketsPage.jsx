@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { apiFetch } from '../api.js';
 import { routerDisplayName } from '../utils/routerDisplayName.js';
+import { routerMonitorStatus } from '../utils/routerMonitor.js';
 import { downloadVouchersPdf, sheetOptions } from '../utils/exportVouchersPdf.js';
 import { VOUCHER_DESIGNS } from '../portal/designs.js';
 import { RouterTicketSyncModal } from '../components/RouterTicketSyncModal.jsx';
@@ -1246,6 +1247,7 @@ function GeneratePanel({ routers, packages, onError, onInfo, onCreated, onPrint,
 
   const selectedPkg = packages.find((p) => String(p._id) === String(packageId));
   const selectedRouter = routers.find((r) => String(r._id) === String(routerId));
+  const routerOffline = selectedRouter ? routerMonitorStatus(selectedRouter).state === 'offline' : false;
   const canPreview = Boolean(routerId && packageId && hotspotServer) && !serversLoading;
 
   async function onPreview(e) {
@@ -1302,11 +1304,12 @@ function GeneratePanel({ routers, packages, onError, onInfo, onCreated, onPrint,
       onInfo(
         `Created ${rows.length} ticket${rows.length === 1 ? '' : 's'} for ${selectedPkg?.name || 'the plan'} on “${hotspotServer}”.`
       );
-      const notPushed = rows.filter((r) => r.pushedToRouter === false);
-      if (notPushed.length) {
+      /* The server keeps only tickets the router took; the rest were not created. */
+      const asked = preview.codes.length;
+      if (rows.length < asked) {
         onError(
-          `${notPushed.length} of ${rows.length} ticket${rows.length === 1 ? ' was' : 's were'} saved but not added to the router` +
-            `${notPushed[0].routerError ? ` (${notPushed[0].routerError})` : ''}. Use “Sync to router” to add them.`
+          `${asked - rows.length} of ${asked} tickets were not created because the router did not accept them. ` +
+            `Only the ${rows.length} on the router were saved.`
         );
       }
       await onCreated(rows);
@@ -1406,6 +1409,13 @@ function GeneratePanel({ routers, packages, onError, onInfo, onCreated, onPrint,
           </label>
         </div>
 
+        {routerOffline ? (
+          <p className="rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-sm text-amber-100">
+            This router looks offline. Tickets are only created when the router can be reached, so bring it
+            back online first.
+          </p>
+        ) : null}
+
         <div className="flex flex-wrap items-center gap-2">
           <button
             type="submit"
@@ -1420,7 +1430,7 @@ function GeneratePanel({ routers, packages, onError, onInfo, onCreated, onPrint,
             onClick={onCreate}
             className="rounded-lg bg-emerald-600 px-5 py-2.5 text-sm font-semibold text-white hover:bg-emerald-500 disabled:cursor-not-allowed disabled:opacity-50"
           >
-            {creating ? 'Creating…' : `Create ${preview?.codes?.length || ''} tickets`}
+            {creating ? 'Connecting to router…' : `Create ${preview?.codes?.length || ''} tickets`}
           </button>
           <button
             type="button"

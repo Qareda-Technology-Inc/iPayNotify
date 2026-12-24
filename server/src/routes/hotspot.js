@@ -242,6 +242,8 @@ hotspotRouter.post(
       hotspotServer,
       codes,
       pushToRouter: pushToRouter !== false,
+      /* Never save tickets the router does not have: refuse when it is offline. */
+      requireRouter: pushToRouter !== false,
       organizationId: req.organizationId,
     });
     const pushed = pushToRouter !== false;

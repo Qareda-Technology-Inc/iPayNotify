@@ -412,13 +412,13 @@ async function runPool(items, limit, fn) {
   await Promise.all(Array.from({ length: Math.min(limit, items.length) }, worker));
 }
 
-async function pushVoucherBatchToRouter(vouchers, router, pkg) {
+async function pushVoucherBatchToRouter(vouchers, router, pkg, { api: openApi } = {}) {
   const result = { pushed: 0, failed: [] };
   if (!vouchers.length) return result;
   const profileName = hotspotProfileNameForPackage(pkg);
   const onLogin = await hotspotOnLoginForRouter(router);
 
-  await withRouterMikrotik(router, async (api) => {
+  const run = async (api) => {
     await hs.upsertHotspotUserProfile(api, profileName, {
       speedDownMbps: pkg.speedDownMbps,
       speedUpMbps: pkg.speedUpMbps,
@@ -482,7 +482,9 @@ async function pushVoucherBatchToRouter(vouchers, router, pkg) {
         result.failed.push({ id: String(voucher._id), code: voucher.code, error: String(e?.message || e).slice(0, 300) });
       }
     }
-  });
+  };
+  if (openApi) await run(openApi);
+  else await withRouterMikrotik(router, run);
 
   const ok = vouchers.filter(
     (v) => v.codeType !== 'user_pass' && !result.failed.some((f) => f.id === String(v._id))
@@ -550,6 +552,7 @@ export async function generateVouchers({
   password = '',
   customerName = '',
   customerPhone = '',
+  requireRouter = false,
 }) {
   const isUser = source === 'user';
   const pkgQ = { _id: packageId };
@@ -652,6 +655,10 @@ export async function generateVouchers({
     source: ['online', 'user'].includes(source) ? source : 'batch',
   }));
 
+  if (pushToRouter && requireRouter) {
+    return createOnReachableRouter({ docs, router, pkg, orgId });
+  }
+
   const vouchers = await HotspotVoucher.insertMany(docs, { ordered: true });
 
   if (pushToRouter) {
@@ -679,6 +686,66 @@ export async function generateVouchers({
   return vouchers;
 }
 
+/**
+ * Open the router first and save tickets only once it answers, then keep only the tickets the
+ * router took: an offline router creates nothing, and no ticket is left in the system that the
+ * router does not have.
+ */
+async function createOnReachableRouter({ docs, router, pkg, orgId }) {
+  let vouchers = [];
+  let push = null;
+  let pushError = null;
+  let connected = false;
+  try {
+    await withRouterMikrotik(router, async (api) => {
+      connected = true;
+      vouchers = await HotspotVoucher.insertMany(docs, { ordered: true });
+      try {
+        push = await pushVoucherBatchToRouter(vouchers, router, pkg, { api });
+      } catch (e) {
+        pushError = e;
+      }
+    });
+  } catch (e) {
+    if (!connected) {
+      const err = new Error(
+        `The router “${router.name || router.host}” is offline or cannot be reached, so no tickets were created. ` +
+          `Check that it is powered on and connected, then try again. (${String(e?.message || e).slice(0, 200)})`
+      );
+      err.status = 503;
+      err.code = 'ROUTER_UNREACHABLE';
+      throw err;
+    }
+    pushError = pushError || e;
+  }
+
+  /* Saving failed (e.g. a code already taken): nothing was created, report that error as is. */
+  if (pushError && !vouchers.length) throw pushError;
+  if (pushError) {
+    const error = String(pushError?.message || pushError).slice(0, 300);
+    push = { pushed: 0, failed: vouchers.map((v) => ({ id: String(v._id), code: v.code, error })), error };
+  }
+  const failedIds = new Set(push.failed.map((f) => f.id));
+  if (failedIds.size) {
+    await HotspotVoucher.deleteMany({ _id: { $in: [...failedIds] } });
+    console.warn(`[hotspot] ${failedIds.size}/${vouchers.length} tickets not taken by router ${router._id}, not created:`, push.failed[0].error);
+  }
+  const kept = vouchers.filter((v) => !failedIds.has(String(v._id)));
+  if (!kept.length) {
+    const err = new Error(`The router did not accept the tickets, so none were created: ${push.failed[0]?.error || 'unknown error'}`);
+    err.status = 502;
+    throw err;
+  }
+
+  try {
+    await syncHotspotExpiryScheduler(router._id, orgId);
+  } catch (e) {
+    console.error('[hotspot] expiry scheduler sync failed', e?.message || e);
+  }
+  kept.routerPush = { pushed: kept.length, failed: [], notCreated: push.failed };
+  return kept;
+}
+
 const SYNC_MAX_PER_RUN = 200;
 
 /**
@@ -699,13 +766,8 @@ export async function syncRouterVouchers({ routerId, organizationId, dryRun = fa
     $or: [{ validUntil: null }, { validUntil: { $gt: now } }],
   }).sort({ createdAt: 1 });
 
-  const onRouter = new Set();
-  await withRouterMikrotik(router, async (api) => {
-    for (const row of await hs.printHotspotUsers(api)) {
-      const name = String(row.name || '').trim().toUpperCase();
-      if (name) onRouter.add(name);
-    }
-  });
+  const readNames = () => withRouterMikrotik(router, (api) => hs.listHotspotUserNames(api));
+  const onRouter = await readNames();
   const missing = candidates.filter((v) => !onRouter.has(String(v.code).toUpperCase()));
   const summary = {
     routerId: String(router._id),
@@ -726,6 +788,7 @@ export async function syncRouterVouchers({ routerId, organizationId, dryRun = fa
     if (!byPkg.has(k)) byPkg.set(k, []);
     byPkg.get(k).push(v);
   }
+  const attempted = [];
   for (const [pkgId, group] of byPkg) {
     const pkg = pkgId && mongoose.isValidObjectId(pkgId) ? await PlanPackage.findById(pkgId) : null;
     if (!pkg) {
@@ -733,8 +796,26 @@ export async function syncRouterVouchers({ routerId, organizationId, dryRun = fa
       continue;
     }
     const r = await pushVoucherBatchToRouter(group, router, pkg);
-    summary.pushed += r.pushed;
     summary.failed.push(...r.failed);
+    attempted.push(...group);
+  }
+
+  /* Count only what is really on the router now: "no error" from an add is not proof it landed. */
+  if (attempted.length) {
+    const after = await readNames();
+    const failedIds = new Set(summary.failed.map((f) => f.id));
+    for (const v of attempted) {
+      if (after.has(String(v.code).toUpperCase())) {
+        summary.pushed += 1;
+      } else if (!failedIds.has(String(v._id))) {
+        summary.failed.push({
+          id: String(v._id),
+          code: v.code,
+          error: 'The router did not report an error, but the ticket is not on the router afterwards',
+        });
+      }
+    }
+    summary.onRouter += summary.pushed;
   }
   summary.remaining = missing.length - summary.pushed;
   if (summary.pushed) {
